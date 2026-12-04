@@ -73,6 +73,10 @@ void UCIEquipmentTile::BindItem(const FCFMagritteBinding& Item)
     {
         const auto Value = Item.Read(*Field);
         if (Field->id == "presentationKind") { PresentationKind = Identifier(Value); }
+        else if (Field->id == "equipmentSlotIdentifier")
+        {
+            FallbackIconIdentifier = FName(*Identifier(Value));
+        }
         else if (Field->id == "brandIdentifier") { BrandId = Identifier(Value); }
         else if (Field->id == "talentIdentifier") { TalentId = Identifier(Value); }
         else if (Field->id == "offensiveAttributes") { ReadIdentifiers(Value, OffensiveAttributes); }
