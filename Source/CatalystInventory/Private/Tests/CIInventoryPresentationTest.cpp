@@ -491,6 +491,8 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
         TestEqual(TEXT("The default mod square is 10 Slate units"), DefaultTheme.ModSquareSize, 10.f);
         TestEqual(TEXT("The default major circle is 12 Slate units"), DefaultTheme.MajorAttributeCircleSize, 12.f);
         TestEqual(TEXT("The default minor circle is 10 Slate units"), DefaultTheme.MinorAttributeCircleSize, 10.f);
+        TestEqual(TEXT("The max-roll gradient has a 45 percent bottom opacity"),
+            DefaultTheme.MaximumRollGradientTint.A, .45f);
         for (const char* Kind : {"gear", "weapon"})
         {
             TStrongObjectPtr<UCIEquipmentTile> Tile(NewObject<UCIEquipmentTile>());
@@ -500,6 +502,8 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
             Theme->ModSquareSize = FCStringAnsi::Strcmp(Kind, "gear") == 0 ? 10.f : 12.f;
             Theme->MajorAttributeCircleSize = 14.f;
             Theme->MinorAttributeCircleSize = 9.f;
+            Theme->Style.Background = FLinearColor::Black;
+            Theme->MaximumRollGradientTint = FLinearColor::Red.CopyWithNewOpacity(.45f);
             Tile->Theme = Theme;
             auto TileGraph = std::make_shared<magritte::Graph>(*MarkerGraph);
             TileGraph->objects.at(PackId).values["inventoryTypeCount"] = magritte::Value(std::int64_t(14));
@@ -519,26 +523,31 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
             }
             if (TestTrue(TEXT("The equipment tile has separate mod and attribute groups"), Mods && Attributes))
             {
+                TArray<FColor> Pixels;
+                const int32 Width = int32(Size.X);
+                const bool bCaptured = TestTrue(TEXT("Draw the markers into the render target"),
+                    Target && Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels)
+                    && Pixels.Num() == Width * int32(Size.Y));
+                const auto SamplePixel = [&](const auto& Position)
+                {
+                    const int32 X = FMath::FloorToInt(Position.X);
+                    const int32 Y = FMath::FloorToInt(Position.Y);
+                    return bCaptured && X >= 0 && X < Width && Y >= 0 && Y < int32(Size.Y)
+                        ? Pixels[Y * Width + X] : FColor::Black;
+                };
                 if (TestEqual(TEXT("The left group contains only the two mod slots"), Mods->GetChildren()->Num(), 2))
                 {
                     const auto Square = Mods->GetChildren()->GetChildAt(0)->GetChildren()->GetChildAt(0);
                     const auto SquareSize = Square->GetDesiredSize();
                     TestTrue(TEXT("The mod square reads its theme size"),
                         SquareSize.X == Theme->ModSquareSize && SquareSize.Y == Theme->ModSquareSize);
-                    TArray<FColor> Pixels;
-                    const int32 Width = int32(Size.X);
-                    if (TestTrue(TEXT("Draw the mod markers into the render target"),
-                        Target && Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels)
-                        && Pixels.Num() == Width * int32(Size.Y)))
+                    if (bCaptured)
                     {
                         const auto SampleSocket = [&](int32 Index, int32 OffsetX, int32 OffsetY)
                         {
                             const auto Socket = Mods->GetChildren()->GetChildAt(Index)->GetChildren()->GetChildAt(0);
                             const auto Center = MarkerCenter(*Socket);
-                            const int32 X = FMath::FloorToInt(Center.X) + OffsetX;
-                            const int32 Y = FMath::FloorToInt(Center.Y) + OffsetY;
-                            return X >= 0 && X < Width && Y >= 0 && Y < int32(Size.Y)
-                                ? Pixels[Y * Width + X] : FColor::Black;
+                            return SamplePixel(FVector2D(Center.X + OffsetX, Center.Y + OffsetY));
                         };
                         const auto Filled = SampleSocket(0, 0, 0);
                         const auto Empty = SampleSocket(1, 0, 0);
@@ -560,23 +569,47 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
                 if (TestEqual(TEXT("The right group contains only the core and minor attributes"),
                     Attributes->GetChildren()->Num(), 2))
                 {
-                    const auto CoreWidth = Attributes->GetChildren()->GetChildAt(0)->GetDesiredSize().X;
-                    const auto MinorWidth = Attributes->GetChildren()->GetChildAt(1)->GetDesiredSize().X;
-                    TestEqual(TEXT("The major circle reads its theme size"), double(CoreWidth), double(Theme->MajorAttributeCircleSize));
-                    TestEqual(TEXT("The minor circle reads its theme size"), double(MinorWidth), double(Theme->MinorAttributeCircleSize));
-                    if (Mods->GetChildren()->Num() == 2)
+                    const auto MajorMarker = Attributes->GetChildren()->GetChildAt(0);
+                    const auto MinorMarker = Attributes->GetChildren()->GetChildAt(1);
+                    const auto MajorCircle = FindTag(FindTag, MajorMarker, TEXT("InventoryAttributeCircle"));
+                    const auto MinorCircle = FindTag(FindTag, MinorMarker, TEXT("InventoryAttributeCircle"));
+                    const auto Gradient = FindTag(FindTag, MinorMarker, TEXT("EquipmentMaximumRollGradient"));
+                    TestFalse(TEXT("An ordinary roll has no max-roll gradient"),
+                        FindTag(FindTag, MajorMarker, TEXT("EquipmentMaximumRollGradient")).IsValid());
+                    if (TestTrue(TEXT("Both circles and the max-roll gradient render"), MajorCircle && MinorCircle && Gradient))
                     {
-                        const auto Mod = Mods->GetChildren()->GetChildAt(0)->GetChildren()->GetChildAt(0);
-                        const auto CircleCenter = [&](int32 Index)
+                        TestEqual(TEXT("The major circle reads its theme size"),
+                            double(MajorCircle->GetDesiredSize().X), double(Theme->MajorAttributeCircleSize));
+                        TestEqual(TEXT("The minor circle reads its theme size"),
+                            double(MinorCircle->GetDesiredSize().X), double(Theme->MinorAttributeCircleSize));
+                        const auto MajorCenter = MarkerCenter(*MajorCircle);
+                        const auto MinorCenter = MarkerCenter(*MinorCircle);
+                        if (Mods->GetChildren()->Num() == 2)
                         {
-                            const auto Attribute = Attributes->GetChildren()->GetChildAt(Index);
-                            const auto Overlay = Attribute->GetChildren()->GetChildAt(0);
-                            return MarkerCenter(*Overlay->GetChildren()->GetChildAt(0));
-                        };
-                        const auto ModCenter = MarkerCenter(*Mod);
-                        TestTrue(TEXT("The mod square aligns with both circles, including the maximum roll"),
-                            FMath::IsNearlyEqual(ModCenter.Y, CircleCenter(0).Y, .1)
-                            && FMath::IsNearlyEqual(ModCenter.Y, CircleCenter(1).Y, .1));
+                            const auto Mod = Mods->GetChildren()->GetChildAt(0)->GetChildren()->GetChildAt(0);
+                            const auto ModCenter = MarkerCenter(*Mod);
+                            TestTrue(TEXT("The squares and both circles share the original bottom centerline"),
+                                FMath::IsNearlyEqual(ModCenter.Y, MajorCenter.Y, .1)
+                                && FMath::IsNearlyEqual(ModCenter.Y, MinorCenter.Y, .1)
+                                && FMath::IsNearlyEqual(double(ModCenter.Y), Size.Y - Theme->Spacing - .5 * Theme->MarkerSize, .1));
+                        }
+                        const auto& Box = Gradient->GetPaintSpaceGeometry();
+                        const auto BoxSize = Box.GetLocalSize();
+                        const auto BoxCenter = MarkerCenter(*Gradient);
+                        const auto BoxBottom = Box.LocalToAbsolute(FVector2D(0.f, BoxSize.Y));
+                        TestTrue(TEXT("The max-roll box contains the circle and reaches the tile bottom"),
+                            FMath::IsNearlyEqual(double(BoxBottom.Y), Size.Y, .1)
+                            && FMath::IsNearlyEqual(BoxCenter.Y, MinorCenter.Y, .1)
+                            && BoxSize.X >= MinorCircle->GetDesiredSize().X
+                            && BoxSize.Y >= MinorCircle->GetDesiredSize().Y);
+                        if (bCaptured)
+                        {
+                            const auto CenterStop = SamplePixel(Box.LocalToAbsolute(FVector2D(1.f, BoxSize.Y * .5f - 1.f)));
+                            const auto MidFade = SamplePixel(Box.LocalToAbsolute(FVector2D(1.f, BoxSize.Y * .75f)));
+                            const auto Bottom = SamplePixel(Box.LocalToAbsolute(FVector2D(1.f, BoxSize.Y - 2.f)));
+                            TestTrue(TEXT("The gradient is clear at the circle midpoint and strengthens towards the bottom"),
+                                CenterStop.R < 10 && MidFade.R > CenterStop.R + 12 && Bottom.R > MidFade.R + 12);
+                        }
                     }
                 }
                 const auto ModPosition = Mods->GetPaintSpaceGeometry().GetAbsolutePosition();

@@ -6,6 +6,7 @@
 #include "Engine/Texture.h"
 #include "Presentation/CFMagritteBinding.h"
 #include "Styling/CoreStyle.h"
+#include "Widgets/Colors/SComplexGradient.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -161,7 +162,7 @@ float UCIEquipmentTile::GetMarkerRowHeight() const
     const auto& Theme = GetInventoryTheme();
     const float LargestMarker = FMath::Max3(Theme.ModSquareSize,
         Theme.MajorAttributeCircleSize, Theme.MinorAttributeCircleSize);
-    return FMath::Max(Style.MarkerSize, LargestMarker + Style.MaximumMarkerInset);
+    return FMath::Max(Style.MarkerSize, LargestMarker) + 2.f * Theme.Spacing;
 }
 
 void UCIEquipmentTile::RefreshMarkers()
@@ -177,7 +178,6 @@ void UCIEquipmentTile::RefreshMarkers()
     const bool bSplitFooter = UsesSplitMarkerFooter();
     const float ModSquareSize = bSplitFooter ? GetInventoryTheme().ModSquareSize : Style.GlyphMarkerWidth;
     const float RowHeight = GetMarkerRowHeight();
-    const float MaximumBadgeSpace = bSplitFooter ? Style.MaximumMarkerInset : 0.f;
     for (const auto& Slot : ModSlots)
     {
         const bool bFilled = !Slot.Value.IsEmpty();
@@ -187,7 +187,6 @@ void UCIEquipmentTile::RefreshMarkers()
         LeftMarkers->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, Style.MarkerGap, 0)
         [
             SNew(SBox).WidthOverride(ModSquareSize).HeightOverride(RowHeight)
-            .Padding(FMargin(0.f, 0.f, 0.f, MaximumBadgeSpace))
             .HAlign(HAlign_Center).VAlign(VAlign_Center)
             .ToolTipText(FText::FromString(bFilled ? Slot.Key + TEXT(": ") + Slot.Value : Slot.Key))
             [
@@ -237,25 +236,46 @@ void UCIEquipmentTile::AddAttributeMarker(SHorizontalBox& Box, const FString& Id
     {
         return;
     }
-    const float MaximumBadgeSpace = UsesSplitMarkerFooter() || bMaximum ? Style.MaximumMarkerInset : 0.f;
+    const bool bSplitFooter = UsesSplitMarkerFooter();
     const float Diameter = Size > 0.f ? Size : CIInventoryAttributeIcon::Diameter;
-    Box.AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, Style.MarkerGap, 0)
+    const float Width = bSplitFooter ? Diameter + Style.MarkerGap : Diameter;
+    const auto Marker = SNew(SOverlay);
+    if (bSplitFooter && bMaximum)
+    {
+        const auto Bottom = GetInventoryTheme().MaximumRollGradientTint;
+        const auto Clear = Bottom.CopyWithNewOpacity(0.f);
+        Marker->AddSlot()
+        [
+            SNew(SComplexGradient)
+            .Tag(TEXT("EquipmentMaximumRollGradient"))
+            .Orientation(Orient_Horizontal)
+            .GradientColors(TArray<FLinearColor>{Clear, Clear, Bottom})
+            .DesiredSizeOverride(TOptional<FVector2D>(FVector2D::ZeroVector))
+            .Visibility(EVisibility::HitTestInvisible)
+        ];
+    }
+    const float LegacyMaximumInset = !bSplitFooter && bMaximum ? Style.MaximumMarkerInset : 0.f;
+    Marker->AddSlot().HAlign(HAlign_Center).VAlign(VAlign_Center)
+        .Padding(FMargin(0.f, 0.f, 0.f, LegacyMaximumInset))
     [
-        SNew(SBox)
-        .WidthOverride(Diameter)
-        .HeightOverride(GetMarkerRowHeight())
+        CIInventoryAttributeIcon::Build(*Tint, Diameter)
+    ];
+    if (!bSplitFooter && bMaximum)
+    {
+        Marker->AddSlot().VAlign(VAlign_Bottom).HAlign(HAlign_Center)
+        [
+            SNew(STextBlock).Text(FText::FromString(TEXT("▲")))
+            .Font(FCoreStyle::GetDefaultFontStyle("Regular", Style.MaximumMarkerFontSize))
+            .ColorAndOpacity(*Tint)
+            .Visibility(EVisibility::HitTestInvisible)
+        ];
+    }
+    Box.AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, bSplitFooter ? 0.f : Style.MarkerGap, 0)
+    [
+        SNew(SBox).WidthOverride(Width).HeightOverride(GetMarkerRowHeight())
         .ToolTipText(AttributeLabels.Contains(Id) ? AttributeLabels.FindRef(Id) : FText::FromString(Id))
         [
-            SNew(SOverlay)
-            + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 0.f, MaximumBadgeSpace))
-            [CIInventoryAttributeIcon::Build(*Tint, Diameter)]
-            + SOverlay::Slot().VAlign(VAlign_Bottom).HAlign(HAlign_Center)
-            [
-                SNew(STextBlock).Text(FText::FromString(TEXT("▲")))
-                .Font(FCoreStyle::GetDefaultFontStyle("Regular", Style.MaximumMarkerFontSize))
-                .ColorAndOpacity(*Tint)
-                .Visibility(bMaximum ? EVisibility::HitTestInvisible : EVisibility::Collapsed)
-            ]
+            Marker
         ]
     ];
 }
@@ -292,7 +312,10 @@ TSharedRef<SWidget> UCIEquipmentTile::BuildInventoryContent()
         + SOverlay::Slot()
         [
             SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
-            .Padding_Lambda([this] { return FMargin(GetInventoryTheme().Spacing); })
+            .Padding_Lambda([this] {
+                const float Spacing = GetInventoryTheme().Spacing;
+                return FMargin(Spacing, Spacing, Spacing, UsesSplitMarkerFooter() ? 0.f : Spacing);
+            })
             .Visibility_Lambda(EquipmentVisibility)
             [
                 SNew(SOverlay)
@@ -311,6 +334,9 @@ TSharedRef<SWidget> UCIEquipmentTile::BuildInventoryContent()
                         .HAlign(HAlign_Left)[LeftMarkers.ToSharedRef()]
                     ]
                     + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
+                    .Padding(TAttribute<FMargin>::CreateLambda([this] {
+                        return FMargin(0.f, 0.f, 0.f, UsesSplitMarkerFooter() ? GetInventoryTheme().Spacing : 0.f);
+                    }))
                     [
                         BuildExpertise()
                     ]
@@ -320,6 +346,9 @@ TSharedRef<SWidget> UCIEquipmentTile::BuildInventoryContent()
                     ]
                 ]
                 + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Center)
+                .Padding(TAttribute<FMargin>::CreateLambda([this] {
+                    return FMargin(0.f, 0.f, 0.f, UsesSplitMarkerFooter() ? GetInventoryTheme().Spacing : 0.f);
+                }))
                 [
                     IsRowPresentation() ? SNullWidget::NullWidget : BuildTalent()
                 ]

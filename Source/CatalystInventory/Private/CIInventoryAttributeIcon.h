@@ -26,7 +26,7 @@ inline TSharedRef<SWidget> Build(FLinearColor Tint, float Size = Diameter)
 {
     const auto Circle = MakeShared<FSlateRoundedBoxBrush>(
         Tint, Size * .5f, FLinearColor(0.f, 0.f, 0.f, .85f), 1.f);
-    return SNew(SBox).WidthOverride(Size).HeightOverride(Size)
+    return SNew(SBox).Tag(TEXT("InventoryAttributeCircle")).WidthOverride(Size).HeightOverride(Size)
     [
         SNew(SImage).Image_Lambda([Circle]() -> const FSlateBrush* { return &*Circle; })
     ];

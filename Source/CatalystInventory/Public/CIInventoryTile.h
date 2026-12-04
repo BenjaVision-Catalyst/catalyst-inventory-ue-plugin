@@ -134,6 +134,10 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Markers", meta = (ClampMin = "1.0"))
     float MinorAttributeCircleSize = 10.f;
 
+    /** Color and bottom opacity of the max-roll gradient behind an attribute. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Markers")
+    FLinearColor MaximumRollGradientTint = FLinearColor(.95f, .26f, .035f, .45f);
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Empty Slots")
     TMap<FName, TObjectPtr<UTexture>> SlotIcons;
 
