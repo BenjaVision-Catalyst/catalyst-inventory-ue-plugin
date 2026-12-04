@@ -1,0 +1,17 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1.0",
+  "FriendlyName": "Catalyst Gear",
+  "Description": "Gear-backed Inventory tools for the Unreal Editor.",
+  "Category": "Catalyst",
+  "CanContainContent": false,
+  "Plugins": [
+    { "Name": "CatalystInventory", "Enabled": true },
+    { "Name": "CatalystUsers", "Enabled": true },
+    { "Name": "CatalystConnect", "Enabled": true }
+  ],
+  "Modules": [
+    { "Name": "CatalystGearEditor", "Type": "Editor", "LoadingPhase": "PostEngineInit" }
+  ]
+}

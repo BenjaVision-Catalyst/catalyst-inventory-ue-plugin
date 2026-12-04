@@ -139,3 +139,8 @@ The slot picker accepts a thumbnail from the host and can use a theme glyph
 when item artwork is unavailable. Equipment picker rows use their dedicated
 row styles within the inventory panel bounds. Scroll the picker with the mouse
 wheel or controller navigation when the choices exceed the panel height.
+
+## Gear loadout in the editor
+
+The optional [Catalyst Gear plugin](Gear/CatalystGear/README.md) opens and equips
+owned gear through the signed-in Users editor session.
