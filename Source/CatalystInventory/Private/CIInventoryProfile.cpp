@@ -5,8 +5,8 @@
 
 namespace
 {
-constexpr int32 MaximumReplyBytes = 4080;
-constexpr int32 MaximumGraphBytes = 65536;
+constexpr int32 MaximumGraphBytes = 8 * 1024 * 1024;
+constexpr int32 MaximumReplyBytes = MaximumGraphBytes;
 constexpr int32 MaximumPreviewGraphBytes = 512 * 1024;
 constexpr int32 ZlibHeaderBytes = 8;
 
