@@ -14,7 +14,13 @@ def main():
     for option in ('engine', 'project', 'library', 'identity', 'connect-reference', 'output'):
         parser.add_argument(f'--{option}', type=Path, required=True)
     parser.add_argument('--mcp-url', default='http://127.0.0.1:3001/')
+    parser.add_argument('--saved-gateway-settings', type=Path,
+                        help='Use the active loopback Gateway in the existing editor settings.')
+    parser.add_argument('--prototype-identities', type=Path,
+                        help='Directory containing the matching server credentials and sign-in.json.')
     args = parser.parse_args()
+    if bool(args.saved_gateway_settings) != bool(args.prototype_identities):
+        parser.error('Saved Gateway settings and prototype identities must be supplied together.')
 
     spec = importlib.util.spec_from_file_location(
         'connect_qualification', args.connect_reference / 'scripts/object-interop.py')
@@ -23,16 +29,53 @@ def main():
 
     output = args.output.resolve()
     output.mkdir(parents=True, mode=0o700)
-    for role in ('server', 'editor'):
-        subprocess.run([str(args.identity.resolve()), str(output / role)], check=True, stdout=subprocess.DEVNULL)
-    server, editor = output / 'server', output / 'editor'
+    saved = args.saved_gateway_settings.resolve() if args.saved_gateway_settings else None
+    settings_before = saved.read_bytes() if saved else None
+    proof_file = None
+    gateway_name = None
+    bind = '127.0.0.1:0'
+    server_name = 'localhost'
+    if saved:
+        configuration = json.loads(settings_before)
+        gateway_name = configuration['activeGateway']
+        profile = next(entry for entry in configuration['gateways'] if entry['name'] == gateway_name)
+        bind, server_name = profile['address'], profile['serverName']
+        host, separator, port = bind.rpartition(':')
+        if host != '127.0.0.1' or not separator or not port.isdecimal() or not 0 < int(port) <= 65535:
+            raise RuntimeError('Saved Gateway must have a fixed IPv4 loopback address.')
+        identities = args.prototype_identities.resolve()
+        proof_file = identities / 'sign-in.json'
+        prototype = json.loads(proof_file.read_bytes())
+        proofs = prototype['signInProofs']
+        if (prototype['gatewayName'], prototype['gatewayAddress'], prototype['certificateName']) != (
+                gateway_name, bind, server_name):
+            raise RuntimeError('The prototype identities belong to a different saved Gateway.')
+        if len(proofs) < 2 or any(not isinstance(proof, str) or not proof for proof in proofs[:2]) or proofs[0] == proofs[1]:
+            raise RuntimeError('The Gateway qualification needs two distinct development proofs.')
+        server = identities / 'server'
+        client_certificate = Path(profile['clientCertificate'])
+        client_key = Path(profile['clientKey'])
+        trust = Path(profile['gatewayCertificate'])
+        if trust.read_bytes() != (server / 'certificate.der').read_bytes():
+            raise RuntimeError('The saved Gateway pin does not match the supplied server identity.')
+        if client_certificate.read_bytes() != Path(prototype['clientCertificate']).read_bytes():
+            raise RuntimeError('The saved client certificate differs from the prototype identity.')
+    else:
+        for role in ('server', 'editor'):
+            subprocess.run([str(args.identity.resolve()), str(output / role)], check=True, stdout=subprocess.DEVNULL)
+        server, editor = output / 'server', output / 'editor'
+        client_certificate = editor / 'certificate.der'
+        client_key = editor / 'private-key.der'
+        trust = server / 'certificate.der'
     connect.write(output / 'options.json', dict(
-        role='server', bind='127.0.0.1:0', server_name='localhost', capacity=16,
+        role='server', bind=bind, server_name=server_name, capacity=16,
         certificate=str(server / 'certificate.der'), private_key=str(server / 'private-key.der'),
-        trusted_certificate=str(editor / 'certificate.der')))
+        trusted_certificate=str(client_certificate)))
     name = 'CGEditorEquip' + uuid.uuid4().hex
     connect.write(output / 'owner.json', dict(globalName=name))
     quote = connect.st
+    proof_source = (f"((STONJSON fromString: {quote(proof_file)} asFileReference contents) at: 'signInProofs') first: 2"
+                    if proof_file else 'nil')
     connect.rpc(args, output, 'dispatch', f'''| run |
 run := CCNativeInteropRun new start: [ | lease |
  lease := CCNativeMcpLease forRunningServers.
@@ -42,7 +85,7 @@ run := CCNativeInteropRun new start: [ | lease |
    nativeOptionsJson: {quote(output / 'options.json')} asFileReference contents;
    libraryPath: {quote(args.library.resolve())};
    nativeProtocolVersion: 2;
-   allowedOperations: (#(101 102), CGInventoryGateway operations);
+   allowedOperations: (#(101 102 103), CGInventoryGateway operations);
    bindings: {{CRServiceBindingConfiguration new
      identifier: #inventory; serviceIdentifier: #inventory; yourself}};
    principal: 'editor-test';
@@ -62,7 +105,7 @@ run := CCNativeInteropRun new start: [ | lease |
    yourself.
  inventory := worker services installServiceClass: CGInventoryService
    serviceIdentifier: #inventory configuration: inventoryConfiguration.
- CGEditorEquipGatewayFixture useInventory: inventory.
+ CGEditorEquipGatewayFixture useInventory: inventory; useProofs: ({proof_source}).
  service := worker services installServiceClass: CCQuicService serviceIdentifier: #connect configuration: configuration.
  started := worker clock currentMillis.
  announced := false.
@@ -86,7 +129,7 @@ run := CCNativeInteropRun new start: [ | lease |
        worker isWorkQueueEmpty ifFalse: [worker runNextWorkCycle].
        CRPlatform current sleepMilliseconds: 1]].
    worker scheduler removeSchedule: watch.
-   CGEditorEquipGatewayFixture useInventory: nil].
+   CGEditorEquipGatewayFixture useInventory: nil; useProofs: nil].
  persisted := (CIInventorySnapshotStore at: {quote(output / 'inventory.ston')})
    allRowsForOwner: 'editor-ada'.
  CRPlatform current writeConnectEvidence: (Dictionary new
@@ -103,9 +146,12 @@ Smalltalk globals at: {quote(name)} asSymbol put: run. run snapshot''')
     try:
         ready = connect.wait_json(output / 'ready.json', timeout=20)
         fixture = output / 'fixture.json'
+        address = f'127.0.0.1:{ready["port"]}'
+        if saved and address != bind:
+            raise RuntimeError('The qualification Gateway opened a different address.')
         connect.write(fixture, dict(
-            address=f'127.0.0.1:{ready["port"]}', certificate=str(editor / 'certificate.der'),
-            key=str(editor / 'private-key.der'), trust=str(server / 'certificate.der')))
+            address=address, certificate=str(client_certificate), key=str(client_key), trust=str(trust),
+            **(dict(gatewayName=gateway_name, existingProofFile=str(proof_file)) if saved else {})))
         executable = args.engine.resolve() / 'Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor'
         report = output / 'report'
         report.mkdir()
@@ -113,7 +159,7 @@ Smalltalk globals at: {quote(name)} asSymbol put: run. run snapshot''')
                    '-nosplash', '-stdout', '-FullStdOutLogOutput', '-TestExit=Automation Test Queue Empty',
                    '-ExecCmds=Automation RunTests Catalyst.Gear.Editor.Equip',
                    f'-ReportExportPath={report}', f'-abslog={report / "editor.log"}',
-                   f'-CCGatewaySettings={output / "gateways.json"}', f'-CGEquipFixture={fixture}']
+                   f'-CCGatewaySettings={saved or output / "gateways.json"}', f'-CGEquipFixture={fixture}']
         with (report / 'console.log').open('w') as log:
             subprocess.run(command, check=True, timeout=85, stdout=log, stderr=subprocess.STDOUT)
         tests = json.loads((report / 'index.json').read_text(encoding='utf-8-sig'))['tests']
@@ -122,10 +168,12 @@ Smalltalk globals at: {quote(name)} asSymbol put: run. run snapshot''')
     finally:
         (output / 'stop').touch()
         evidence = connect.finish_gt(args, output)
-        if not all(evidence[key] for key in ('workerStopped', 'queueEmpty', 'buffersReleased')) or evidence['failures']:
-            raise RuntimeError(f'Gear Runtime did not complete cleanly: {evidence}')
-        if (evidence['loadedItem'], evidence['loadedSlot']) != ('pointman-owned-1', 'Chest'):
-            raise RuntimeError(f'Snapshot reload did not show the committed Pointman equip: {evidence}')
+    if not all(evidence[key] for key in ('workerStopped', 'queueEmpty', 'buffersReleased')) or evidence['failures']:
+        raise RuntimeError(f'Gear Runtime did not complete cleanly: {evidence}')
+    if (evidence['loadedItem'], evidence['loadedSlot']) != ('pointman-owned-1', 'Chest'):
+        raise RuntimeError(f'Snapshot reload did not show the committed Pointman equip: {evidence}')
+    if saved and saved.read_bytes() != settings_before:
+        raise RuntimeError('The editor changed the saved Gateway profile during qualification.')
     print(f'Passed {tests[0]["fullTestPath"]}. Evidence: {output}')
 
 

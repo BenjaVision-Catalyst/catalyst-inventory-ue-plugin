@@ -17,7 +17,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCGEditorEquipTest, "Catalyst.Gear.Editor.Equip
 
 namespace
 {
-const FName GatewayName(TEXT("Gear Equip Test"));
+const FName FixtureGateway(TEXT("Gear Equip Test"));
 const FString Pointman(TEXT("pointman-owned-1"));
 const FString EmptyLoadout(TEXT("No gear equipped"));
 const FString EquippedLoadout(TEXT("Chest: Pointman"));
@@ -28,8 +28,9 @@ class FVerifyGearEquip final : public IAutomationLatentCommand
 {
 public:
     FVerifyGearEquip(FAutomationTestBase& InTest, UCCEditorGateways& InGateways, UCUEditorSession& InUsers,
-        TSharedRef<TOptional<FText>> InGatewayResult)
-        : Test(InTest), Gateways(InGateways), Users(InUsers), GatewayResult(MoveTemp(InGatewayResult)) {}
+        TSharedRef<TOptional<FText>> InGatewayResult, FName InGatewayName, FString InFirstProof, FString InSecondProof)
+        : Test(InTest), Gateways(InGateways), Users(InUsers), GatewayResult(MoveTemp(InGatewayResult)),
+          GatewayName(InGatewayName), FirstProof(MoveTemp(InFirstProof)), SecondProof(MoveTemp(InSecondProof)) {}
 
     bool Update() override
     {
@@ -61,7 +62,7 @@ public:
             }
             Panel = StaticCastSharedRef<SCGEditorLoadout>(Tab->GetContent());
             return !Test.TestFalse(TEXT("Gear refuses to open before Users sign-in"), Panel->Open())
-                || !SignIn("fixture-ada", EPhase::SignIn);
+                || !SignIn(FirstProof, EPhase::SignIn);
         case EPhase::SignIn:
             if (!Users.GetAuthenticatedContext()) { return false; }
             return !Open(EPhase::Open);
@@ -79,7 +80,7 @@ public:
                 || !Test.TestTrue(TEXT("Sign-out hides the authenticated loadout"), Panel->GetDisplayedLoadout().IsEmpty());
         case EPhase::SignOut:
             if (Users.GetState() != ECUEditorSessionState::SignedOut) { return false; }
-            return !SignIn("fixture-ada", EPhase::SignInAgain);
+            return !SignIn(FirstProof, EPhase::SignInAgain);
         case EPhase::SignInAgain:
             if (!Users.GetAuthenticatedContext()) { return false; }
             return !Test.TestTrue(TEXT("Re-authentication does not reveal the previous session's loadout"),
@@ -93,7 +94,7 @@ public:
         case EPhase::SwitchUser:
             if (Users.GetState() == ECUEditorSessionState::SignedOut)
             {
-                return !SignIn("fixture-grace", EPhase::OtherInventory);
+                return !SignIn(SecondProof, EPhase::OtherInventory);
             }
             return false;
         case EPhase::OtherInventory:
@@ -120,11 +121,12 @@ public:
     }
 
 private:
-    bool SignIn(const ANSICHAR* Proof, EPhase Next)
+    bool SignIn(const FString& Proof, EPhase Next)
     {
         Phase = Next;
+        const auto Bytes = StringCast<UTF8CHAR>(*Proof, Proof.Len());
         return Test.TestTrue(TEXT("Submit editor Users sign-in"),
-            Users.SignIn(MakeArrayView(reinterpret_cast<const uint8*>(Proof), FCStringAnsi::Strlen(Proof))));
+            Users.SignIn(MakeArrayView(reinterpret_cast<const uint8*>(Bytes.Get()), Bytes.Length())));
     }
 
     bool Open(EPhase Next)
@@ -151,6 +153,9 @@ private:
     UCCEditorGateways& Gateways;
     UCUEditorSession& Users;
     TSharedRef<TOptional<FText>> GatewayResult;
+    FName GatewayName;
+    FString FirstProof;
+    FString SecondProof;
     TSharedRef<TOptional<uint16>> StaleStatus = MakeShared<TOptional<uint16>>();
     TSharedPtr<SDockTab> Tab;
     TSharedPtr<SCGEditorLoadout> Panel;
@@ -187,20 +192,47 @@ bool FCGEditorEquipTest::RunTest(const FString&)
         return false;
     }
 
-    FCCConnectProfile Profile;
-    Profile.BindAddress = TEXT("127.0.0.1:0");
-    Profile.PeerAddress = Fixture->GetStringField(TEXT("address"));
-    Profile.ServerName = TEXT("localhost");
-    Profile.CertificatePath = Fixture->GetStringField(TEXT("certificate"));
-    Profile.PrivateKeyPath = Fixture->GetStringField(TEXT("key"));
-    Profile.TrustedCertificatePath = Fixture->GetStringField(TEXT("trust"));
+    FName Gateway = FixtureGateway;
+    FString FirstProof = TEXT("fixture-ada");
+    FString SecondProof = TEXT("fixture-grace");
     const auto Result = MakeShared<TOptional<FText>>();
-    if (!TestTrue(TEXT("Start the gear gateway"), Gateways->AddGateway(GatewayName, Profile,
-        FCCGatewayOpenCompletion::CreateLambda([Result](const FText& Error) { *Result = Error; })).IsEmpty()))
+    auto OnOpened = FCCGatewayOpenCompletion::CreateLambda([Result](const FText& Error) { *Result = Error; });
+    FText Error;
+    FString ExistingProofFile;
+    if (Fixture->TryGetStringField(TEXT("existingProofFile"), ExistingProofFile))
+    {
+        FString Name;
+        TSharedPtr<FJsonObject> ProofConfiguration;
+        const TArray<TSharedPtr<FJsonValue>>* Proofs = nullptr;
+        if (!TestTrue(TEXT("Read the existing gateway and its development sign-in proofs"),
+            Fixture->TryGetStringField(TEXT("gatewayName"), Name)
+            && FFileHelper::LoadFileToString(Text, *ExistingProofFile)
+            && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), ProofConfiguration)
+            && ProofConfiguration.IsValid() && ProofConfiguration->TryGetArrayField(TEXT("signInProofs"), Proofs)
+            && Proofs->Num() >= 2 && (*Proofs)[0]->TryGetString(FirstProof) && (*Proofs)[1]->TryGetString(SecondProof)))
+        {
+            return false;
+        }
+        Gateway = FName(*Name);
+        Error = Gateways->StartGateway(Gateway, MoveTemp(OnOpened));
+    }
+    else
+    {
+        FCCConnectProfile Profile;
+        Profile.BindAddress = TEXT("127.0.0.1:0");
+        Profile.PeerAddress = Fixture->GetStringField(TEXT("address"));
+        Profile.ServerName = TEXT("localhost");
+        Profile.CertificatePath = Fixture->GetStringField(TEXT("certificate"));
+        Profile.PrivateKeyPath = Fixture->GetStringField(TEXT("key"));
+        Profile.TrustedCertificatePath = Fixture->GetStringField(TEXT("trust"));
+        Error = Gateways->AddGateway(Gateway, Profile, MoveTemp(OnOpened));
+    }
+    if (!TestTrue(TEXT("Start the gear gateway"), Error.IsEmpty()))
     {
         return false;
     }
-    ADD_LATENT_AUTOMATION_COMMAND(FVerifyGearEquip(*this, *Gateways, *Users, Result));
+    ADD_LATENT_AUTOMATION_COMMAND(FVerifyGearEquip(*this, *Gateways, *Users, Result, Gateway,
+        MoveTemp(FirstProof), MoveTemp(SecondProof)));
     return true;
 }
 

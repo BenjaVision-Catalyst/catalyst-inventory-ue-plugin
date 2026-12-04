@@ -17,3 +17,9 @@ by Users before checking the item.
 `Scripts/qualify-editor-equip.py` starts the isolated Runtime using the Inventory
 `ConnectTests` group. It exercises editor sign-in, the Gear tab, equip, reopen,
 and a user switch. After teardown it checks the saved Inventory snapshot.
+
+For an existing local Prototype Gateway, supply `--saved-gateway-settings` with
+the editor's settings file and `--prototype-identities` with the matching
+development identities directory. The qualification reuses the active profile's
+address and certificate pin. It reads the development proofs from `sign-in.json`
+and runs a disposable Gear Inventory snapshot with one owned Pointman.
