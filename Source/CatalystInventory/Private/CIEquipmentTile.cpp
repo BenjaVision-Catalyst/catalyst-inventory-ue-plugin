@@ -161,6 +161,7 @@ void UCIEquipmentTile::RefreshMarkers()
     LeftMarkers->ClearChildren();
     RightAttributes->ClearChildren();
     const auto& Style = GetEquipmentTheme();
+    const float ModSquareSize = UsesSplitMarkerFooter() ? GetInventoryTheme().ModSquareSize : Style.GlyphMarkerWidth;
     for (const auto& Slot : ModSlots)
     {
         const bool bFilled = !Slot.Value.IsEmpty();
@@ -169,11 +170,11 @@ void UCIEquipmentTile::RefreshMarkers()
             bFilled ? Tint : FLinearColor::Transparent, 0.f, Tint, 1.f);
         LeftMarkers->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, Style.MarkerGap, 0)
         [
-            SNew(SBox).WidthOverride(Style.GlyphMarkerWidth).HeightOverride(Style.MarkerSize)
+            SNew(SBox).WidthOverride(ModSquareSize).HeightOverride(Style.MarkerSize)
             .HAlign(HAlign_Center).VAlign(VAlign_Center)
             .ToolTipText(FText::FromString(bFilled ? Slot.Key + TEXT(": ") + Slot.Value : Slot.Key))
             [
-                SNew(SBox).WidthOverride(Style.GlyphMarkerWidth).HeightOverride(Style.GlyphMarkerWidth)
+                SNew(SBox).WidthOverride(ModSquareSize).HeightOverride(ModSquareSize)
                 [
                     SNew(SImage).Image_Lambda([Square]() -> const FSlateBrush* { return &*Square; })
                 ]
@@ -190,17 +191,16 @@ void UCIEquipmentTile::RefreshMarkers()
 void UCIEquipmentTile::PopulateAttributes(SHorizontalBox& Box, const TArray<FString>& MaximumAttributes,
     const FString& ExcludedAttribute)
 {
-    constexpr float MajorDiameter = 12.f;
-    constexpr float MinorDiameter = 10.f;
-    const bool bCompactMinorMarkers = UsesSplitMarkerFooter();
+    const auto& Theme = GetInventoryTheme();
+    const bool bUseTileSizes = UsesSplitMarkerFooter();
     const auto Populate = [&](const TArray<FString>& Attributes, FStringView Type)
     {
         for (const FString& Id : Attributes)
         {
             if (Id != ExcludedAttribute)
             {
-                const float Size = bCompactMinorMarkers
-                    ? (MinorAttributes.Contains(Id) ? MinorDiameter : MajorDiameter)
+                const float Size = bUseTileSizes
+                    ? (MinorAttributes.Contains(Id) ? Theme.MinorAttributeCircleSize : Theme.MajorAttributeCircleSize)
                     : 0.f;
                 AddAttributeMarker(Box, Id, Type, MaximumAttributes.Contains(Id), Size);
             }

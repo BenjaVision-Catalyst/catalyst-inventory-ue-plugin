@@ -23,6 +23,7 @@
 #include "RenderingThread.h"
 #include "Slate/WidgetRenderer.h"
 #include "UObject/StrongObjectPtr.h"
+#include "Widgets/Text/STextBlock.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCIInventoryPresentationTest,
     "Catalyst.Inventory.MagrittePresentation",
@@ -480,14 +481,22 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
             }
             return nullptr;
         };
+        const auto& DefaultTheme = *GetDefault<UCIInventoryTileTheme>();
+        TestEqual(TEXT("The default mod square is 10 Slate units"), DefaultTheme.ModSquareSize, 10.f);
+        TestEqual(TEXT("The default major circle is 12 Slate units"), DefaultTheme.MajorAttributeCircleSize, 12.f);
+        TestEqual(TEXT("The default minor circle is 10 Slate units"), DefaultTheme.MinorAttributeCircleSize, 10.f);
         for (const char* Kind : {"gear", "weapon"})
         {
             TStrongObjectPtr<UCIEquipmentTile> Tile(NewObject<UCIEquipmentTile>());
             auto* Theme = NewObject<UCIEquipmentTileTheme>(Tile.Get());
             Theme->FilledMod = FLinearColor::Green;
             Theme->EmptyMod = FLinearColor::Red;
+            Theme->ModSquareSize = 12.f;
+            Theme->MajorAttributeCircleSize = 14.f;
+            Theme->MinorAttributeCircleSize = 9.f;
             Tile->Theme = Theme;
             auto TileGraph = std::make_shared<magritte::Graph>(*MarkerGraph);
+            TileGraph->objects.at(PackId).values["inventoryTypeCount"] = magritte::Value(std::int64_t(14));
             TileGraph->objects.at(PackId).values["presentationKind"] = magritte::Value(Kind);
             Tile->BindItem(FCFMagritteBinding::Find(TileGraph, PackId).GetValue());
             const auto Surface = Tile->TakeWidget();
@@ -496,10 +505,20 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
             auto* Target = Renderer->DrawWidget(Surface, Size);
             const auto Mods = FindTag(FindTag, Surface, TEXT("EquipmentTileLeftMarkers"));
             const auto Attributes = FindTag(FindTag, Surface, TEXT("EquipmentTileRightAttributes"));
+            const auto Count = FindTag(FindTag, Surface, TEXT("InventoryTileTypeCount"));
+            if (TestTrue(TEXT("The equipment tile has an inventory count"), Count.IsValid()))
+            {
+                TestEqual(TEXT("The top-left count comes from the slot"),
+                    StaticCastSharedPtr<STextBlock>(Count)->GetText().ToString(), FString(TEXT("14")));
+            }
             if (TestTrue(TEXT("The equipment tile has separate mod and attribute groups"), Mods && Attributes))
             {
                 if (TestEqual(TEXT("The left group contains only the two mod slots"), Mods->GetChildren()->Num(), 2))
                 {
+                    const auto Square = Mods->GetChildren()->GetChildAt(0)->GetChildren()->GetChildAt(0);
+                    const auto SquareSize = Square->GetDesiredSize();
+                    TestTrue(TEXT("The mod square reads its theme size"),
+                        SquareSize.X == Theme->ModSquareSize && SquareSize.Y == Theme->ModSquareSize);
                     TArray<FColor> Pixels;
                     const int32 Width = int32(Size.X);
                     if (TestTrue(TEXT("Draw the mod markers into the render target"),
@@ -518,7 +537,8 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
                         const auto Filled = SampleSocket(0, 0, 0);
                         const auto Empty = SampleSocket(1, 0, 0);
                         int32 EdgeRed = 0;
-                        for (int32 Offset = 3; Offset <= 6; ++Offset)
+                        const int32 HalfSquare = FMath::RoundToInt(Theme->ModSquareSize * .5f);
+                        for (int32 Offset = HalfSquare - 2; Offset <= HalfSquare + 1; ++Offset)
                         {
                             for (const auto Pixel : {SampleSocket(1, -Offset, 0), SampleSocket(1, Offset, 0),
                                 SampleSocket(1, 0, -Offset), SampleSocket(1, 0, Offset)})
@@ -536,8 +556,8 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
                 {
                     const auto CoreWidth = Attributes->GetChildren()->GetChildAt(0)->GetDesiredSize().X;
                     const auto MinorWidth = Attributes->GetChildren()->GetChildAt(1)->GetDesiredSize().X;
-                    TestEqual(TEXT("The major circle is 12 Slate units wide"), double(CoreWidth), 12.0);
-                    TestEqual(TEXT("The minor circle is 10 Slate units wide"), double(MinorWidth), 10.0);
+                    TestEqual(TEXT("The major circle reads its theme size"), double(CoreWidth), double(Theme->MajorAttributeCircleSize));
+                    TestEqual(TEXT("The minor circle reads its theme size"), double(MinorWidth), double(Theme->MinorAttributeCircleSize));
                 }
                 const auto ModPosition = Mods->GetPaintSpaceGeometry().GetAbsolutePosition();
                 const auto AttributePosition = Attributes->GetPaintSpaceGeometry().GetAbsolutePosition();

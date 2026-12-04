@@ -80,14 +80,17 @@ bool CGEditorLoadoutProjection::ApplyEquip(const std::shared_ptr<magritte::Graph
         return false;
     }
     const auto Choices = Compatibility->second;
-    const auto WeaponCount = bWeapon ? Count->second : magritte::Value();
+    const auto SlotCount = Count == Destination.end() ? TOptional<magritte::Value>() : TOptional<magritte::Value>(Count->second);
     Destination = Graph->objects.at(ChoiceId).values;
     Destination["equipmentSlotIdentifier"] = magritte::Value(SlotId);
     Destination["compatibleEquipment"] = Choices;
 
+    if (SlotCount)
+    {
+        Destination["inventoryTypeCount"] = *SlotCount;
+    }
     if (bWeapon)
     {
-        Destination["inventoryTypeCount"] = WeaponCount;
         for (const auto& Card : Cards)
         {
             if (Card.ObjectId() == Target->ObjectId() || TextField(Card, "itemIdentifier") != ItemId)

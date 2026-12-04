@@ -124,6 +124,16 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tile")
     FSlateFontInfo CountFont;
 
+    /** Side length of the mod socket square on Gear and weapon tiles. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Markers", meta = (ClampMin = "1.0"))
+    float ModSquareSize = 10.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Markers", meta = (ClampMin = "1.0"))
+    float MajorAttributeCircleSize = 12.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Markers", meta = (ClampMin = "1.0"))
+    float MinorAttributeCircleSize = 10.f;
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Empty Slots")
     TMap<FName, TObjectPtr<UTexture>> SlotIcons;
 
