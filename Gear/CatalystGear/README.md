@@ -29,3 +29,7 @@ FirstPlanet Inventory view and the wearable equip path. Use `--serve` with the
 same saved profile and development identities to keep the local Prototype
 Gateway available for manual editor play. Create the printed stop file to stop
 that development Runtime.
+
+To resume an existing development Inventory with `--serve`, pass its snapshot
+using `--inventory-snapshot`. With that option the service loads the existing
+items and saved sets. FirstPlanet qualification uses a separate snapshot.

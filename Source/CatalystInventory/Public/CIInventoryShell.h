@@ -45,6 +45,39 @@ public:
     {
         return SlotPickerSource ? SlotPickerSource(Slot) : TOptional<FCIInventorySlotPicker>();
     }
+    bool CreateGearSetForTest() const
+    {
+        if (!CreateSavedSet) { return false; }
+        CreateSavedSet(false);
+        return true;
+    }
+
+    bool RenameSetForTest(const FString& Id, const FString& Name) const
+    {
+        return RenameSavedSet && RenameSavedSet(Id, Name);
+    }
+
+    bool EquipSetForTest(const FString& Id) const
+    {
+        if (!EquipSavedSet) { return false; }
+        EquipSavedSet(Id);
+        return true;
+    }
+
+    bool OverwriteSetForTest(const FString& Id) const
+    {
+        if (!OverwriteSavedSet) { return false; }
+        OverwriteSavedSet(Id);
+        return true;
+    }
+
+    bool DeleteSetForTest(const FString& Id) const
+    {
+        if (!DeleteSavedSet) { return false; }
+        DeleteSavedSet(Id);
+        return true;
+    }
+
     FIntPoint GetFocusedGridCellForTest() const;
     FText GetInspectorLabelForTest() const;
     double GetGridTileLiftForTest(FIntPoint Cell) const;

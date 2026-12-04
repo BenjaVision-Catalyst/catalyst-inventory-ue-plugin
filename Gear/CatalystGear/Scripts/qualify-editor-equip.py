@@ -18,6 +18,8 @@ def main():
                         help='Use the active loopback Gateway in the existing editor settings.')
     parser.add_argument('--prototype-identities', type=Path,
                         help='Directory containing the matching server credentials and sign-in.json.')
+    parser.add_argument('--inventory-snapshot', type=Path,
+                        help='Resume an existing local development inventory with --serve.')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--play-in-editor', action='store_true',
                       help='Exercise FirstPlanet’s Inventory panel in ThatGame Play-in-Editor.')
@@ -26,6 +28,8 @@ def main():
     args = parser.parse_args()
     if (args.play_in_editor or args.serve) and not args.saved_gateway_settings:
         parser.error('ThatGame and manual serving require the saved local Gateway profile.')
+    if args.inventory_snapshot and (not args.serve or not args.inventory_snapshot.is_file()):
+        parser.error('An existing inventory snapshot can only be supplied to --serve.')
     if bool(args.saved_gateway_settings) != bool(args.prototype_identities):
         parser.error('Saved Gateway settings and prototype identities must be supplied together.')
 
@@ -36,6 +40,7 @@ def main():
 
     output = args.output.resolve()
     output.mkdir(parents=True, mode=0o700)
+    snapshot = args.inventory_snapshot.resolve() if args.inventory_snapshot else output / 'inventory.ston'
     saved = args.saved_gateway_settings.resolve() if args.saved_gateway_settings else None
     settings_before = saved.read_bytes() if saved else None
     proof_file = None
@@ -89,6 +94,11 @@ def main():
     quote = connect.st
     proof_source = (f"((STONJSON fromString: {quote(proof_file)} asFileReference contents) at: 'signInProofs') first: 2"
                     if proof_file else 'nil')
+    seed = '{CGEditorEquipGatewayFixture starterItem'
+    if args.play_in_editor:
+        seed += '. CGEditorEquipGatewayFixture alternateChestItem'
+    seed += '}'
+    seed_command = '' if args.inventory_snapshot else f"inventory replaceReadRows: {seed} forOwner: 'editor-ada'."
     connect.rpc(args, output, 'dispatch', f'''| run |
 run := CCNativeInteropRun new start: [
  {'' if args.serve else '| lease | lease := CCNativeMcpLease forRunningServers.'}
@@ -114,7 +124,7 @@ run := CCNativeInteropRun new start: [
    identifier: #inventory;
    serviceClass: CGInventoryService;
    authoritative: true;
-   inventorySnapshotPath: {quote(output / 'inventory.ston')};
+   inventorySnapshotPath: {quote(snapshot)};
    yourself.
  inventory := worker services installServiceClass: CGInventoryService
    serviceIdentifier: #inventory configuration: inventoryConfiguration.
@@ -126,7 +136,7 @@ run := CCNativeInteropRun new start: [
    | statistics |
    statistics := service status at: #statistics.
    (announced not and: [(statistics at: #nativePhase) = 1]) ifTrue: [
-    inventory replaceReadRows: {{CGEditorEquipGatewayFixture starterItem}} forOwner: 'editor-ada'.
+    {seed_command}
     CRPlatform current writeConnectEvidence: (Dictionary new at: 'port' put: (statistics at: #port); yourself)
       to: {quote(output / 'ready.json')}.
     announced := true].
@@ -142,10 +152,11 @@ run := CCNativeInteropRun new start: [
        CRPlatform current sleepMilliseconds: 1]].
    worker scheduler removeSchedule: watch.
    CGEditorEquipGatewayFixture useInventory: nil; useProofs: nil].
- persisted := (CIInventorySnapshotStore at: {quote(output / 'inventory.ston')})
+ persisted := (CIInventorySnapshotStore at: {quote(snapshot)})
    allRowsForOwner: 'editor-ada'.
  CRPlatform current writeConnectEvidence: (Dictionary new
    at: 'workerStopped' put: worker status = CRStatus stopped;
+   at: 'savedGearSets' put: (((CIInventorySnapshotStore at: {quote(snapshot)}) savedSetsForOwner: 'editor-ada') at: 'gear' ifAbsent: [#()]) size;
    at: 'loadedItem' put: (persisted ifEmpty: [nil] ifNotEmpty: [:rows | rows first itemIdentifier]);
    at: 'loadedSlot' put: (persisted ifEmpty: [nil] ifNotEmpty: [:rows | rows first equippedSlotIdentifier]);
    at: 'queueEmpty' put: worker isWorkQueueEmpty;
@@ -203,6 +214,8 @@ run snapshot''')
         raise RuntimeError(f'Gear Runtime did not complete cleanly: {evidence}')
     if (evidence['loadedItem'], evidence['loadedSlot']) != ('pointman-owned-1', 'Chest'):
         raise RuntimeError(f'Snapshot reload did not show the committed Pointman equip: {evidence}')
+    if args.play_in_editor and evidence['savedGearSets']:
+        raise RuntimeError('The deleted Gear Set remained in the saved Inventory snapshot.')
     if saved and saved.read_bytes() != settings_before:
         raise RuntimeError('The editor changed the saved Gateway profile during qualification.')
     print(f'Passed {tests[0]["fullTestPath"]}. Evidence: {output}')
