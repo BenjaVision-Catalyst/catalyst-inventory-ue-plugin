@@ -72,6 +72,7 @@ void UCIEquipmentTile::BindItem(const FCFMagritteBinding& Item)
     TalentId.Reset();
     AttributeLabels.Reset();
     MaxedAttributes.Reset();
+    MinorAttributes.Reset();
     for (const auto& Field : Item.Describe().orderedChildren())
     {
         const auto Value = Item.Read(*Field);
@@ -95,6 +96,7 @@ void UCIEquipmentTile::BindItem(const FCFMagritteBinding& Item)
     }
     for (const char* Kind : {"primary", "modifiers"})
     {
+        const bool bMinor = std::string_view(Kind) == "modifiers";
         if (const auto Card = CIInventoryRowData::Card(Item, Kind))
         {
             for (const auto& Field : Card->Describe().orderedChildren())
@@ -103,6 +105,10 @@ void UCIEquipmentTile::BindItem(const FCFMagritteBinding& Item)
                 if (!Id.IsEmpty())
                 {
                     AttributeLabels.Add(Id, CIInventoryRowData::DisplayValue(Field->property("label")));
+                    if (bMinor)
+                    {
+                        MinorAttributes.Add(Id);
+                    }
                     const auto Meter = Field->property("metadata:ciMeterMillionths");
                     if (const auto* Fill = std::get_if<std::int64_t>(&Meter.data); Fill && *Fill >= 1000000)
                     {
@@ -141,17 +147,18 @@ void UCIEquipmentTile::BindItem(const FCFMagritteBinding& Item)
 
 void UCIEquipmentTile::RefreshMarkers()
 {
-    if (!Markers)
+    if (!LeftMarkers || !RightAttributes)
     {
         return;
     }
 
-    Markers->ClearChildren();
+    LeftMarkers->ClearChildren();
+    RightAttributes->ClearChildren();
     for (const auto& Slot : ModSlots)
     {
         const bool bFilled = !Slot.Value.IsEmpty();
         const auto& Style = GetEquipmentTheme();
-        Markers->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, Style.MarkerGap, 0)
+        LeftMarkers->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, Style.MarkerGap, 0)
         [
             SNew(SBox).WidthOverride(Style.GlyphMarkerWidth).HeightOverride(Style.MarkerSize)
             .HAlign(HAlign_Center).VAlign(VAlign_Center)
@@ -168,20 +175,24 @@ void UCIEquipmentTile::RefreshMarkers()
     }
     if (!IsRowPresentation())
     {
-        PopulateAttributes(*Markers, MaxedAttributes);
+        auto& AttributeBox = PresentationKind == TEXT("gear") ? *RightAttributes : *LeftMarkers;
+        PopulateAttributes(AttributeBox, MaxedAttributes);
     }
 }
 
 void UCIEquipmentTile::PopulateAttributes(SHorizontalBox& Box, const TArray<FString>& MaximumAttributes,
     const FString& ExcludedAttribute)
 {
+    constexpr float MinorDiameter = 12.f;
+    const bool bGearTile = !IsRowPresentation() && PresentationKind == TEXT("gear");
     const auto Populate = [&](const TArray<FString>& Attributes, FStringView Type)
     {
         for (const FString& Id : Attributes)
         {
             if (Id != ExcludedAttribute)
             {
-                AddAttributeMarker(Box, Id, Type, MaximumAttributes.Contains(Id));
+                const float Size = bGearTile && MinorAttributes.Contains(Id) ? MinorDiameter : 0.f;
+                AddAttributeMarker(Box, Id, Type, MaximumAttributes.Contains(Id), Size);
             }
         }
     };
@@ -200,16 +211,17 @@ void UCIEquipmentTile::AddAttributeMarker(SHorizontalBox& Box, const FString& Id
         return;
     }
     const float MaximumInset = bMaximum ? Style.MaximumMarkerInset : 0.f;
+    const float Diameter = Size > 0.f ? Size : CIInventoryAttributeIcon::Diameter;
     Box.AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, Style.MarkerGap, 0)
     [
         SNew(SBox)
-        .WidthOverride(Size > 0.f ? Size : CIInventoryAttributeIcon::Diameter)
-        .HeightOverride(Size > 0.f ? Size : Style.MarkerSize)
+        .WidthOverride(Diameter)
+        .HeightOverride(Style.MarkerSize)
         .ToolTipText(AttributeLabels.Contains(Id) ? AttributeLabels.FindRef(Id) : FText::FromString(Id))
         [
             SNew(SOverlay)
             + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(FMargin(0, 0, 0, MaximumInset))
-            [CIInventoryAttributeIcon::Build(*Tint)]
+            [CIInventoryAttributeIcon::Build(*Tint, Diameter)]
             + SOverlay::Slot().VAlign(VAlign_Bottom).HAlign(HAlign_Center)
             [
                 SNew(STextBlock).Text(FText::FromString(TEXT("▲")))
@@ -223,7 +235,8 @@ void UCIEquipmentTile::AddAttributeMarker(SHorizontalBox& Box, const FString& Id
 
 TSharedRef<SWidget> UCIEquipmentTile::BuildInventoryContent()
 {
-    SAssignNew(Markers, SHorizontalBox);
+    SAssignNew(LeftMarkers, SHorizontalBox).Tag(TEXT("EquipmentTileLeftMarkers"));
+    SAssignNew(RightAttributes, SHorizontalBox).Tag(TEXT("EquipmentTileRightAttributes"));
     RefreshMarkers();
     const auto EquipmentVisibility = [this] {
         return PresentationKind.IsEmpty() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible;
@@ -258,23 +271,30 @@ TSharedRef<SWidget> UCIEquipmentTile::BuildInventoryContent()
                 SNew(SOverlay)
                 + SOverlay::Slot().VAlign(VAlign_Bottom)
                 [
-                    SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
-                    .Padding_Lambda([this] {
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().FillWidth(1.f)
+                    .Padding(TAttribute<FMargin>::CreateLambda([this] {
+                        const auto& Style = GetEquipmentTheme();
                         const float Left = GetMarkerLeftInset() - GetInventoryTheme().Spacing;
-                        return FMargin(Left, 0.f, GetEquipmentTheme().BadgeSize, 0.f);
-                    })
+                        const float Right = PresentationKind == TEXT("gear") ? Style.MarkerGap : Style.BadgeSize;
+                        return FMargin(Left, 0.f, Right, 0.f);
+                    }))
                     [
                         SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
-                        .HAlign(HAlign_Left)[Markers.ToSharedRef()]
+                        .HAlign(HAlign_Left)[LeftMarkers.ToSharedRef()]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
+                    [
+                        BuildExpertise()
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
+                    [
+                        RightAttributes.ToSharedRef()
                     ]
                 ]
                 + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Center)
                 [
                     IsRowPresentation() ? SNullWidget::NullWidget : BuildTalent()
-                ]
-                + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom)
-                [
-                    BuildExpertise()
                 ]
             ]
         ]
@@ -310,6 +330,7 @@ TSharedRef<SWidget> UCIEquipmentTile::BuildExpertise()
 
 void UCIEquipmentTile::ReleaseSlateResources(bool bReleaseChildren)
 {
-    Markers.Reset();
+    LeftMarkers.Reset();
+    RightAttributes.Reset();
     Super::ReleaseSlateResources(bReleaseChildren);
 }

@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Blueprint/WidgetTree.h"
+#include "CIEquipmentTile.h"
 #include "CIInventoryModel.h"
 #include "../CIInventorySavedSetRows.h"
 #include "CIInventoryShell.h"
@@ -387,7 +388,8 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
     {
         return false;
     }
-    const auto User = CIInventoryProfile::DecodeUser(Json, TEXT("inventory-fixture"));
+    std::shared_ptr<const magritte::Graph> ProfileGraph;
+    const auto User = CIInventoryProfile::DecodeUser(Json, TEXT("inventory-fixture"), &ProfileGraph);
     if (!TestTrue(TEXT("Decode the server-authored profile"), User.IsSet()))
     {
         return false;
@@ -434,6 +436,67 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
             Attributes ? int32(Attributes->Describe().children.size()) : 0, Piece.Attributes);
         TestEqual(TEXT("Show only the supported mod sockets"),
             Mods ? int32(Mods->Describe().children.size()) : 0, Piece.Sockets);
+    }
+    if (FApp::CanEverRender())
+    {
+        // Give the legacy catalog fixture the same marker IDs supplied by the live Gateway.
+        auto MarkerGraph = std::make_shared<magritte::Graph>(*ProfileGraph);
+        const auto& PackId = Equipped[1].ObjectId();
+        MarkerGraph->objects.at(PackId).values["defensiveAttributes"] = magritte::Value(
+            magritte::Value::Array{magritte::Value("armour"), magritte::Value("hazardProtection")});
+        const auto ModifierSection = CIInventoryRowData::Card(Equipped[1], "modifiers");
+        if (!TestTrue(TEXT("The pack fixture contains a minor attribute"), ModifierSection
+            && !ModifierSection->Describe().children.empty()))
+        {
+            return false;
+        }
+        auto& Modifiers = MarkerGraph->objects.at(ModifierSection->ObjectId());
+        auto Section = std::make_shared<magritte::Description>(*Modifiers.description);
+        auto Minor = std::make_shared<magritte::Description>(*Section->children[0]);
+        Minor->properties["metadata:ciAttributeIdentifier"] = magritte::Value("hazardProtection");
+        Section->children[0] = Minor;
+        Modifiers.description = Section;
+
+        TStrongObjectPtr<UCIEquipmentTile> Tile(NewObject<UCIEquipmentTile>());
+        Tile->BindItem(FCFMagritteBinding::Find(MarkerGraph, PackId).GetValue());
+        const auto Surface = Tile->TakeWidget();
+        const FVector2D Size(240.f, 110.f);
+        auto* Renderer = new FWidgetRenderer(false);
+        Renderer->DrawWidget(Surface, Size);
+        const auto FindTag = [](const auto& Find, const TSharedRef<SWidget>& Widget, FName Tag) -> TSharedPtr<SWidget> {
+            if (Widget->GetTag() == Tag)
+            {
+                return Widget;
+            }
+            auto* Children = Widget->GetChildren();
+            for (int32 Index = 0; Index < Children->Num(); ++Index)
+            {
+                if (auto Match = Find(Find, Children->GetChildAt(Index), Tag))
+                {
+                    return Match;
+                }
+            }
+            return nullptr;
+        };
+        const auto Mods = FindTag(FindTag, Surface, TEXT("EquipmentTileLeftMarkers"));
+        const auto Attributes = FindTag(FindTag, Surface, TEXT("EquipmentTileRightAttributes"));
+        if (TestTrue(TEXT("The gear tile has separate mod and attribute groups"), Mods && Attributes))
+        {
+            TestEqual(TEXT("The left group contains only the two mod slots"), Mods->GetChildren()->Num(), 2);
+            if (TestEqual(TEXT("The right group contains only the core and minor attributes"),
+                Attributes->GetChildren()->Num(), 2))
+            {
+                const auto CoreWidth = Attributes->GetChildren()->GetChildAt(0)->GetDesiredSize().X;
+                const auto MinorWidth = Attributes->GetChildren()->GetChildAt(1)->GetDesiredSize().X;
+                TestTrue(TEXT("The minor circle is smaller than the core circle"), MinorWidth < CoreWidth);
+            }
+            const auto ModPosition = Mods->GetPaintSpaceGeometry().GetAbsolutePosition();
+            const auto AttributePosition = Attributes->GetPaintSpaceGeometry().GetAbsolutePosition();
+            TestTrue(TEXT("Gear markers sit in opposite corners of the footer"),
+                ModPosition.X < Size.X * .5 && AttributePosition.X > Size.X * .5
+                && ModPosition.Y > Size.Y * .5 && AttributePosition.Y > Size.Y * .5);
+        }
+        BeginCleanup(Renderer);
     }
     return true;
 }

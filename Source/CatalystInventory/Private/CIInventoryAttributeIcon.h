@@ -22,11 +22,11 @@ inline TOptional<FLinearColor> Tint(const UCIInventoryTileTheme& Theme, FStringV
     return Color ? TOptional<FLinearColor>((*Color * Brightness).CopyWithNewOpacity(.65f)) : TOptional<FLinearColor>();
 }
 
-inline TSharedRef<SWidget> Build(FLinearColor Tint)
+inline TSharedRef<SWidget> Build(FLinearColor Tint, float Size = Diameter)
 {
     const auto Circle = MakeShared<FSlateRoundedBoxBrush>(
-        Tint, Diameter * .5f, FLinearColor(0.f, 0.f, 0.f, .85f), 1.f);
-    return SNew(SBox).WidthOverride(Diameter).HeightOverride(Diameter)
+        Tint, Size * .5f, FLinearColor(0.f, 0.f, 0.f, .85f), 1.f);
+    return SNew(SBox).WidthOverride(Size).HeightOverride(Size)
     [
         SNew(SImage).Image_Lambda([Circle]() -> const FSlateBrush* { return &*Circle; })
     ];

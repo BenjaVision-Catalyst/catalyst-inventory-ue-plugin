@@ -99,10 +99,12 @@ protected:
 private:
     void RefreshMarkers();
 
-    TSharedPtr<class SHorizontalBox> Markers;
+    TSharedPtr<class SHorizontalBox> LeftMarkers;
+    TSharedPtr<SHorizontalBox> RightAttributes;
     TArray<TPair<FString, FString>> ModSlots;
     TMap<FString, FText> AttributeLabels;
     TArray<FString> MaxedAttributes;
+    TSet<FString> MinorAttributes;
 
     FString BrandId, TalentId;
     FSlateBrush BrandBrush, TalentBrush;
