@@ -179,6 +179,9 @@ public:
     virtual const UCFTileTheme& GetTileTheme() const override;
 
     virtual void BindItem(const FCFMagritteBinding& Item);
+    void UpdateItemBinding(const FCFMagritteBinding& Item, bool bPresentationChanged);
+    void SetEquipPending(TFunction<bool()> Query) { EquipPending = MoveTemp(Query); }
+    uint32 GetItemPresentationRevision() const { return ItemPresentationRevision; }
     UTexture* GetInspectorIcon() const { return ResolveTileIcon(); }
     const TOptional<FCFMagritteBinding>& GetInspectorItem() const { return InspectorItem; }
     const FText& GetItemLabel() const { return ItemLabel.IsEmpty() ? Label : ItemLabel; }
@@ -205,6 +208,8 @@ protected:
 private:
     UTexture* ResolveTileIcon() const;
     TOptional<FCFMagritteBinding> InspectorItem;
+    uint32 ItemPresentationRevision = 0;
+    TFunction<bool()> EquipPending;
     FText ItemLabel;
     FName EmptySlotIdentifier;
 

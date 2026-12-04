@@ -121,14 +121,22 @@ void UCIInventorySessionView::Refresh()
     const auto Profile = User ? User->Follow("profile") : TOptional<FCFMagritteBinding>();
     auto Inventory = Profile ? Profile->Follow("inventory") : TOptional<FCFMagritteBinding>();
     auto* Mounted = GetInventoryView();
-    CloseSavedSetOptions(Mounted);
     if (!Inventory)
     {
-        Panel->ClearChildren();
+        CloseSavedSetOptions(Mounted);
+        if (Mounted)
+        {
+            Panel->ClearChildren();
+        }
         ViewState.Reset();
         return;
     }
     const auto* Previous = ViewState ? Mounted : nullptr;
+    if (bUpdateInPlace && Previous && Mounted->UpdateMountedInventory(*Inventory))
+    {
+        return;
+    }
+    CloseSavedSetOptions(Mounted);
     if (!ViewState)
     {
         ViewState = MakeShared<FCFViewState>();

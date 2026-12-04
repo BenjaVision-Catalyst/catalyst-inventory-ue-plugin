@@ -33,6 +33,8 @@ public:
     void SetHalfSize(bool bEnabled);
     class UCIInventoryShell* GetInventoryShell() const;
     UTexture* FindItemIcon(const FString& DefinitionIdentifier) const;
+    /** Update a compatible mounted view. Structural changes use the normal builder. */
+    bool UpdateMountedInventory(const FCFMagritteBinding& Binding);
 
 protected:
     UPROPERTY(EditDefaultsOnly, Category = "Catalyst|Inventory")

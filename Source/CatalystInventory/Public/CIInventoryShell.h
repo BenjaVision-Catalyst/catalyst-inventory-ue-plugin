@@ -17,6 +17,8 @@ struct FCIInventorySavedSet
 {
     FString Name;
     FString Identifier;
+
+    bool operator==(const FCIInventorySavedSet&) const = default;
 };
 
 /** Projects the Inventory menu and active tab panel into viewport space. */
@@ -79,6 +81,7 @@ public:
     }
 
     FIntPoint GetFocusedGridCellForTest() const;
+    const class UCIInventoryTile* GetFocusedTileForTest() const;
     FText GetInspectorLabelForTest() const;
     double GetGridTileLiftForTest(FIntPoint Cell) const;
     int32 GetResourceReflowTileCountForTest() const;

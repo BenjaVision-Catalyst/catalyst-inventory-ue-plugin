@@ -101,6 +101,7 @@ def main():
     if args.play_in_editor:
         seed += ' , CGEditorEquipGatewayFixture weaponRows'
     seed_command = '' if args.inventory_snapshot else f"inventory replaceReadRows: ({seed}) forOwner: 'editor-ada'."
+    application = 'CGEditorEquipLatencyFixture' if args.play_in_editor else 'CGEditorEquipGatewayFixture'
     connect.rpc(args, output, 'dispatch', f'''| run |
 run := CCNativeInteropRun new start: [
  {'' if args.serve else '| lease | lease := CCNativeMcpLease forRunningServers.'}
@@ -114,7 +115,7 @@ run := CCNativeInteropRun new start: [
    bindings: {{CRServiceBindingConfiguration new
      identifier: #inventory; serviceIdentifier: #inventory; yourself}};
    principal: 'editor-test';
-   applicationClass: CGEditorEquipGatewayFixture;
+   applicationClass: {application};
    yourself.
  worker := CRPlatform current newLocalWorker.
  (worker respondsTo: #configureIdentifier:hostIdentifier:)

@@ -27,6 +27,8 @@ public:
 
     UFUNCTION(BlueprintPure, Category = "Catalyst|Inventory")
     UCIInventoryView* GetInventoryView() const;
+    /** Keep a live Inventory presentation mounted across compatible profile updates. */
+    void EnableInPlaceUpdates() { bUpdateInPlace = true; }
     void SetCloseAction(FSimpleDelegate Action);
     void SetSlotPickerSource(FCIInventorySlotPickerSource Source);
     void SetResourceActions(FCIInventoryResourceActions Actions);
@@ -49,6 +51,7 @@ private:
     TSharedPtr<ICFPlayerMagritteSource> Source;
     TSharedPtr<FCFViewState> ViewState;
     FDelegateHandle Changed;
+    bool bUpdateInPlace = false;
     TFunction<void(bool)> CreateSavedSet;
     TFunction<void(FString)> EquipSavedSet;
     TFunction<void(FString)> OverwriteSavedSet;

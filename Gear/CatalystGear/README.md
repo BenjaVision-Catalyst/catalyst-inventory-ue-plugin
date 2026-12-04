@@ -9,7 +9,8 @@ the previous loadout, including when a new Users session reuses the Gateway.
 
 The Gateway routes Inventory and Gear requests for the subject verified by Users.
 Gear operations 109 and 110 read and equip wearable gear. Operation 111 equips
-an owned weapon in a compatible slot and returns the committed Inventory profile.
+an owned wearable or weapon in a compatible slot and returns the committed
+Inventory profile in the same reply.
 The request carries the observed subject, target slot, and owned item ID. Gear
 checks these against the verified subject and the authoritative Inventory.
 

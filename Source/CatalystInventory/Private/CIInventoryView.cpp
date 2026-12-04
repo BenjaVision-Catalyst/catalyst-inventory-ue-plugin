@@ -7,7 +7,9 @@
 #include "CIInventoryTile.h"
 #include "CIInventoryShell.h"
 #include "CIResourceTile.h"
+#include "Components/HorizontalBox.h"
 #include "Components/NamedSlot.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/WidgetSwitcher.h"
 #include "Model/CFObject.h"
@@ -32,6 +34,176 @@ void UCIInventoryView::BindToPlayer(TSharedPtr<ICFPlayerMagritteSource> InSource
 
 namespace
 {
+struct FGridGroup
+{
+    std::string Label;
+    TArray<FCFMagritteBinding> Items;
+    TArray<std::string> Fields;
+};
+
+TArray<FGridGroup> ReadGridGroups(const FCFMagritteBinding& Binding)
+{
+    TArray<FGridGroup> Groups;
+    for (const auto& Field : Binding.Describe().orderedChildren())
+    {
+        if (!Field->isRelation() || !Field->isMultiple() || !Field->flag("visible"))
+        {
+            continue;
+        }
+        const auto Group = Field->property("group");
+        const auto* Label = std::get_if<std::string>(&Group.data);
+        const std::string Name = Label ? *Label : std::string();
+        auto* Current = Groups.FindByPredicate([&Name](const FGridGroup& Entry) { return Entry.Label == Name; });
+        if (!Current)
+        {
+            Current = &Groups.Emplace_GetRef(FGridGroup{Name, {}, {}});
+        }
+        auto Items = Binding.Related(Field->id, 32);
+        for (int32 Index = 0; Index < Items.Num(); ++Index)
+        {
+            Current->Fields.Add(Field->id);
+        }
+        Current->Items.Append(MoveTemp(Items));
+    }
+    return Groups;
+}
+
+bool SameDescription(const magritte::Description& Before, const magritte::Description& After)
+{
+    return &Before == &After || (Before.id == After.id && Before.className == After.className
+        && Before.properties == After.properties);
+}
+
+bool SameItemContent(const FCFMagritteBinding& Before, const FCFMagritteBinding& After, int32 Depth = 0)
+{
+    if (Depth > 8 || Before.ObjectId() != After.ObjectId() || !SameDescription(Before.Describe(), After.Describe()))
+    {
+        return false;
+    }
+    const auto OldFields = Before.Describe().orderedChildren();
+    const auto NewFields = After.Describe().orderedChildren();
+    if (OldFields.size() != NewFields.size())
+    {
+        return false;
+    }
+    for (size_t Index = 0; Index < OldFields.size(); ++Index)
+    {
+        const auto& Field = *OldFields[Index];
+        const auto& Replacement = *NewFields[Index];
+        if (!SameDescription(Field, Replacement))
+        {
+            return false;
+        }
+        // Choices are read from the latest binding when the player opens the picker.
+        if (Field.id == "compatibleEquipment")
+        {
+            continue;
+        }
+        if (!(Before.Read(Field) == After.Read(Replacement)))
+        {
+            return false;
+        }
+        if (Field.isRelation() && !Field.isMultiple())
+        {
+            const auto Old = Before.Follow(Field);
+            const auto New = After.Follow(Replacement);
+            if (Old.IsSet() != New.IsSet() || (Old && !SameItemContent(*Old, *New, Depth + 1)))
+            {
+                return false;
+            }
+        }
+        else if (Field.isRelation())
+        {
+            const auto Old = Before.Related(Field.id, 32);
+            const auto New = After.Related(Replacement.id, 32);
+            if (Old.Num() != New.Num())
+            {
+                return false;
+            }
+            for (int32 Entry = 0; Entry < Old.Num(); ++Entry)
+            {
+                if (!SameItemContent(Old[Entry], New[Entry], Depth + 1))
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool UsesWeaponSpan(const FCFMagritteBinding& Item)
+{
+    for (const auto& Field : Item.Describe().children)
+    {
+        if (Field->id == "presentationKind")
+        {
+            const auto Value = Item.Read(*Field);
+            const auto* Kind = std::get_if<std::string>(&Value.data);
+            return Kind && (*Kind == "weapon" || *Kind == "tool");
+        }
+    }
+    return false;
+}
+
+struct FTileUpdate
+{
+    UCIInventoryTile* Tile;
+    FCFMagritteBinding Binding;
+    bool bChanged;
+};
+
+bool CollectGridUpdates(UCFSpanGrid& Grid, const FCFMagritteBinding& Before, const FCFMagritteBinding& After,
+    TArray<FTileUpdate>& Updates)
+{
+    TArray<UCIInventoryTile*> Tiles;
+    for (auto* Child : Grid.GetAllChildren())
+    {
+        const auto* RowBox = Cast<USizeBox>(Child);
+        if (const auto* Row = RowBox ? Cast<UHorizontalBox>(RowBox->GetContent()) : nullptr)
+        {
+            for (auto* Cell : Row->GetAllChildren())
+            {
+                if (auto* Tile = Cast<UCIInventoryTile>(Cell))
+                {
+                    Tiles.Add(Tile);
+                }
+            }
+        }
+    }
+    const auto OldGroups = ReadGridGroups(Before);
+    const auto NewGroups = ReadGridGroups(After);
+    if (OldGroups.Num() != NewGroups.Num())
+    {
+        return false;
+    }
+
+    int32 TileIndex = 0;
+    for (int32 GroupIndex = 0; GroupIndex < OldGroups.Num(); ++GroupIndex)
+    {
+        const auto& Old = OldGroups[GroupIndex];
+        const auto& New = NewGroups[GroupIndex];
+        if (Old.Label != New.Label || Old.Fields != New.Fields)
+        {
+            return false;
+        }
+        for (int32 ItemIndex = 0; ItemIndex < New.Items.Num(); ++ItemIndex)
+        {
+            if (!Tiles.IsValidIndex(TileIndex))
+            {
+                return false;
+            }
+            auto* Tile = Tiles[TileIndex++];
+            const auto& Item = New.Items[ItemIndex];
+            if (Tile->IsA<UCIEquipmentTile>() && UsesWeaponSpan(Old.Items[ItemIndex]) != UsesWeaponSpan(Item))
+            {
+                return false;
+            }
+            Updates.Add({Tile, Item, !SameItemContent(Old.Items[ItemIndex], Item)});
+        }
+    }
+    return TileIndex == Tiles.Num();
+}
 class FCIInventorySection final : public FCFObject
 {
 public:
@@ -90,65 +262,39 @@ private:
             GridTheme->GroupLabelHeight, GridTheme->GroupLabelPadding, GridTheme->GroupLabelFont,
             GridTheme->GroupLabelTint);
 
-        struct FGroup
+        bool bHasItems = false;
+        for (const auto& Group : ReadGridGroups(Binding))
         {
-            std::string Label;
-            TArray<const magritte::Description*> Fields;
-        };
-        TArray<FGroup> Groups;
-        for (const auto& Field : Binding.Describe().orderedChildren())
-        {
-            if (!Field->isRelation() || !Field->isMultiple() || !Field->flag("visible"))
+            if (Group.Items.IsEmpty())
             {
                 continue;
             }
-            const auto Group = Field->property("group");
-            const auto* Label = std::get_if<std::string>(&Group.data);
-            const std::string Name = Label ? *Label : std::string();
-            auto* Existing = Groups.FindByPredicate([&Name](const FGroup& Entry) { return Entry.Label == Name; });
-            if (!Existing)
+            Grid->AddHeading(FText::FromString(UTF8_TO_TCHAR(Group.Label.c_str())));
+            for (int32 Index = 0; Index < Group.Items.Num(); ++Index)
             {
-                Existing = &Groups.Emplace_GetRef(FGroup{Name, {}});
-            }
-            Existing->Fields.Add(Field.get());
-        }
-
-        bool bHasItems = false;
-        for (const FGroup& Group : Groups)
-        {
-            bool bStartedGroup = false;
-            for (const auto* Field : Group.Fields)
-            {
-                for (const auto& Item : Binding.Related(Field->id, 32))
+                const auto& Item = Group.Items[Index];
+                UCIInventoryTile* Tile = bResources
+                    ? static_cast<UCIInventoryTile*>(NewObject<UCIResourceTile>(Grid))
+                    : (bApparel ? static_cast<UCIInventoryTile*>(NewObject<UCIInventoryTile>(Grid))
+                                : static_cast<UCIInventoryTile*>(NewObject<UCIEquipmentTile>(Grid)));
+                Tile->Theme = SurfaceTheme;
+                Tile->BindItem(Item);
+                Tile->Icon = Icons.FindRef(Tile->GetArtDefinitionIdentifier()).Get();
+                if (auto* Resource = Cast<UCIResourceTile>(Tile))
                 {
-                    if (!bStartedGroup)
+                    if (Resource->FallbackIconIdentifier == TEXT("Resources"))
                     {
-                        Grid->AddHeading(FText::FromString(UTF8_TO_TCHAR(Group.Label.c_str())));
-                        bStartedGroup = true;
+                        Resource->FallbackIconIdentifier = FName(UTF8_TO_TCHAR(Group.Fields[Index].c_str()));
                     }
-                    UCIInventoryTile* Tile = bResources
-                        ? static_cast<UCIInventoryTile*>(NewObject<UCIResourceTile>(Grid))
-                        : (bApparel ? static_cast<UCIInventoryTile*>(NewObject<UCIInventoryTile>(Grid))
-                                    : static_cast<UCIInventoryTile*>(NewObject<UCIEquipmentTile>(Grid)));
-                    Tile->Theme = SurfaceTheme;
-                    Tile->BindItem(Item);
-                    Tile->Icon = Icons.FindRef(Tile->GetArtDefinitionIdentifier()).Get();
-                    if (auto* Resource = Cast<UCIResourceTile>(Tile))
-                    {
-                        if (Resource->FallbackIconIdentifier == TEXT("Resources"))
-                        {
-                            Resource->FallbackIconIdentifier = FName(UTF8_TO_TCHAR(Field->id.c_str()));
-                        }
-                        const FString CategoryKey = Resource->FallbackIconIdentifier.ToString().ToLower();
-                        Resource->CategoryIcon = Icons.FindRef(TEXT("resource-category:") + CategoryKey);
-                    }
-                    const auto* Equipment = Cast<UCIEquipmentTile>(Tile);
-                    const bool bToolsWeapons = Equipment && (Equipment->PresentationKind == TEXT("weapon")
-                        || Equipment->PresentationKind == TEXT("tool"));
-                    Tile->GridColumnSpan = bToolsWeapons ? 2 : Span;
-                    Grid->AddItem(*Tile, Tile->GridColumnSpan);
-                    bHasItems = true;
+                    const FString CategoryKey = Resource->FallbackIconIdentifier.ToString().ToLower();
+                    Resource->CategoryIcon = Icons.FindRef(TEXT("resource-category:") + CategoryKey);
                 }
+                const auto* Equipment = Cast<UCIEquipmentTile>(Tile);
+                const bool bToolsWeapons = Equipment && (Equipment->PresentationKind == TEXT("weapon")
+                    || Equipment->PresentationKind == TEXT("tool"));
+                Tile->GridColumnSpan = bToolsWeapons ? 2 : Span;
+                Grid->AddItem(*Tile, Tile->GridColumnSpan);
+                bHasItems = true;
             }
         }
         if (bResources && !bHasItems)
@@ -164,6 +310,73 @@ private:
     bool bHalfSize;
     bool bProjected;
 };
+}
+
+bool UCIInventoryView::UpdateMountedInventory(const FCFMagritteBinding& Binding)
+{
+    if (!Inventory || !MainPanel || Inventory->ObjectId() != Binding.ObjectId()
+        || !SameDescription(Inventory->Describe(), Binding.Describe()))
+    {
+        return false;
+    }
+
+    TArray<const magritte::Description*> Descriptions;
+    for (const auto& Field : Binding.Describe().orderedChildren())
+    {
+        if (Field->isRelation() && !Field->isMultiple() && Field->flag("visible"))
+        {
+            Descriptions.Add(Field.get());
+        }
+    }
+    if (Descriptions.Num() != SectionDescriptions.Num())
+    {
+        return false;
+    }
+
+    TArray<FTileUpdate> Updates;
+    for (int32 Index = 0; Index < Descriptions.Num(); ++Index)
+    {
+        if (!SameDescription(*SectionDescriptions[Index], *Descriptions[Index]))
+        {
+            return false;
+        }
+        auto* Slot = CastChecked<UNamedSlot>(MainPanel->GetChildAt(Index));
+        auto* Content = Slot->GetContent();
+        if (!Content)
+        {
+            continue;
+        }
+        const auto Before = Inventory->Follow(*SectionDescriptions[Index]);
+        const auto After = Binding.Follow(*Descriptions[Index]);
+        if (!Before || !After || !SameDescription(Before->Describe(), After->Describe()))
+        {
+            return false;
+        }
+        if (auto* Grid = Cast<UCFSpanGrid>(Content))
+        {
+            if (!CollectGridUpdates(*Grid, *Before, *After, Updates))
+            {
+                return false;
+            }
+        }
+        else if (!SameItemContent(*Before, *After))
+        {
+            return false;
+        }
+    }
+
+    Inventory = Binding;
+    SectionDescriptions = MoveTemp(Descriptions);
+    for (const auto& Update : Updates)
+    {
+        Update.Tile->UpdateItemBinding(Update.Binding, Update.bChanged);
+        if (Update.bChanged)
+        {
+            Update.Tile->Icon = FindItemIcon(Update.Tile->GetArtDefinitionIdentifier());
+        }
+    }
+    PresentSection(MainPanel->GetActiveWidgetIndex(), nullptr);
+    return true;
 }
 
 void UCIInventoryView::PresentSection(int32 Index, UCFMenuItem*)

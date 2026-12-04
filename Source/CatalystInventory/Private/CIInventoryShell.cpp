@@ -777,7 +777,7 @@ public:
     }
 #endif
 
-    const UCIInventoryTile* GetSelectedTile() const
+    UCIInventoryTile* GetSelectedTile() const
     {
         if (HasNavigableGrid(ActionSection.Get()) && NavigationRows.IsValidIndex(GridFocus.Y))
         {
@@ -1965,13 +1965,18 @@ private:
             return;
         }
         const auto Identifier = SlotPicker->Choices[SlotChoice].Identifier;
+        const TWeakObjectPtr<UCIInventoryTile> Tile(GetSelectedTile());
         auto Picker = MoveTemp(*SlotPicker);
         SlotPicker.Reset();
-        // The host may replace the entire view synchronously when an item is equipped.
+        // Local sources can publish synchronously.
         const auto KeepAlive = SharedThis(this);
         if (!Picker.Equip(Identifier))
         {
             SlotPicker = MoveTemp(Picker);
+        }
+        else if (auto* PendingTile = Tile.Get(); PendingTile && Picker.IsEquipPending)
+        {
+            PendingTile->SetEquipPending(MoveTemp(Picker.IsEquipPending));
         }
     }
 
@@ -3704,9 +3709,9 @@ private:
         const auto* Theme = InventoryTheme.Get();
         const float Scale = Layout.Scale * ProjectionRasterScale;
         const auto& Item = Tile->GetInspectorItem();
-        const auto* Description = Item ? &Item->Describe() : nullptr;
+        const uint32 Revision = Tile->GetItemPresentationRevision();
         const bool bContentChanged = !InspectorWidget || InspectorTheme.Get() != Theme || InspectorTile.Get() != Tile
-            || (InspectorItem ? &InspectorItem->Describe() : nullptr) != Description;
+            || InspectorItemRevision != Revision;
         if (bContentChanged)
         {
             InspectorBrush = FSlateRoundedBoxBrush(Theme->Style.Background, 0.f, Theme->Style.Border, Theme->Style.Stroke);
@@ -3776,7 +3781,7 @@ private:
                 ];
             InspectorTheme = Theme;
             InspectorTile = Tile;
-            InspectorItem = Item;
+            InspectorItemRevision = Revision;
             bInspectorScrollDirty = true;
         }
         const FVector2D Size(FMath::CeilToDouble(Layout.InspectorExtent.X * ProjectionRasterScale),
@@ -4393,7 +4398,7 @@ private:
     FSlateRoundedBoxBrush InspectorBrush{FLinearColor::Transparent, 0.f};
     TSharedPtr<SBorder> InspectorWidget;
     TWeakObjectPtr<const UCIInventoryTile> InspectorTile;
-    TOptional<FCFMagritteBinding> InspectorItem;
+    uint32 InspectorItemRevision = 0;
     TSharedPtr<SScrollBox> InspectorScroll;
     TStrongObjectPtr<UCIInspectorIdentityTile> InspectorIdentityTile;
     TSharedPtr<SWidget> InspectorHeader;
@@ -4482,6 +4487,10 @@ void UCIInventoryShell::SetActionSection(FName Section)
 
 void UCIInventoryShell::SetSavedSets(TArray<FCIInventorySavedSet> Sets)
 {
+    if (SavedSets == Sets)
+    {
+        return;
+    }
     SavedSets = MoveTemp(Sets);
     if (Shell)
     {
@@ -4606,6 +4615,11 @@ void UCIInventoryShell::RestoreSavedSetsState(const UCIInventoryShell& Previous)
 FIntPoint UCIInventoryShell::GetFocusedGridCellForTest() const
 {
     return Shell ? Shell->GetGridFocus() : RestoredGridFocus;
+}
+
+const UCIInventoryTile* UCIInventoryShell::GetFocusedTileForTest() const
+{
+    return Shell ? Shell->GetSelectedTile() : nullptr;
 }
 
 int32 UCIInventoryShell::GetInspectorStrokeCountForTest() const

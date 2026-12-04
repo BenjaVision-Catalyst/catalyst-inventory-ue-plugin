@@ -46,8 +46,9 @@ TArray<uint8> CGEditorEquipIntent::Encode(const FString& VerifiedSubject, const 
     return EncodeEquipment(VerifiedSubject, OwnedItem, nullptr);
 }
 
-TArray<uint8> CGEditorEquipIntent::EncodeWeapon(
+TArray<uint8> CGEditorEquipIntent::EncodeSlot(
     const FString& VerifiedSubject, const FString& Slot, const FString& OwnedItem)
 {
-    return IsWeaponSlot(Slot) ? EncodeEquipment(VerifiedSubject, OwnedItem, &Slot) : TArray<uint8>();
+    return IsWearableSlot(Slot) || IsWeaponSlot(Slot)
+        ? EncodeEquipment(VerifiedSubject, OwnedItem, &Slot) : TArray<uint8>();
 }

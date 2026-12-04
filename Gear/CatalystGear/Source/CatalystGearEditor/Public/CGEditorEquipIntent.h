@@ -5,11 +5,11 @@
 namespace CGEditorEquipIntent
 {
 inline constexpr uint16 Operation = 110;
-inline constexpr uint16 WeaponOperation = 111;
+inline constexpr uint16 SlotOperation = 111;
 
 CATALYSTGEAREDITOR_API bool IsWearableSlot(const FString& Slot);
 CATALYSTGEAREDITOR_API bool IsWeaponSlot(const FString& Slot);
 CATALYSTGEAREDITOR_API TArray<uint8> Encode(const FString& VerifiedSubject, const FString& OwnedItem);
-CATALYSTGEAREDITOR_API TArray<uint8> EncodeWeapon(
+CATALYSTGEAREDITOR_API TArray<uint8> EncodeSlot(
     const FString& VerifiedSubject, const FString& Slot, const FString& OwnedItem);
 }
