@@ -3,6 +3,8 @@
 #include "Misc/Compression.h"
 #include "SubSystem/CCSubsystem.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogCIInventoryProfile, Log, All);
+
 namespace
 {
 constexpr int32 MaximumGraphBytes = 8 * 1024 * 1024;
@@ -10,7 +12,12 @@ constexpr int32 MaximumReplyBytes = MaximumGraphBytes;
 constexpr int32 MaximumPreviewGraphBytes = 512 * 1024;
 constexpr int32 ZlibHeaderBytes = 8;
 
-TOptional<FCFMagritteBinding> DecodeUserUtf8(const std::string& Json, const FString* UserId, int32 Limit = MaximumGraphBytes,
+// Each description's properties and tagged values generate several parser events.
+// Keep the byte, depth, graph node and traversal limits in force for network data.
+constexpr magritte::Limits GatewayGraphLimits{.bytes = MaximumGraphBytes, .items = 1024 * 1024};
+constexpr magritte::Limits PreviewGraphLimits{.bytes = MaximumPreviewGraphBytes};
+
+TOptional<FCFMagritteBinding> DecodeUserUtf8(const std::string& Json, const FString* UserId, magritte::Limits Limits,
     std::shared_ptr<const magritte::Graph>* OutGraph = nullptr)
 {
     if (UserId && UserId->IsEmpty())
@@ -19,8 +26,6 @@ TOptional<FCFMagritteBinding> DecodeUserUtf8(const std::string& Json, const FStr
     }
     try
     {
-        magritte::Limits Limits;
-        Limits.bytes = Limit;
         auto Graph = std::make_shared<magritte::Graph>(magritte::Graph::decode(Json, Limits));
         if (Graph->root != "user")
         {
@@ -62,8 +67,10 @@ TOptional<FCFMagritteBinding> DecodeUserUtf8(const std::string& Json, const FStr
         }
         return User;
     }
-    catch (const magritte::Error&)
+    catch (const magritte::Error& Error)
     {
+        UE_LOG(LogCIInventoryProfile, Warning, TEXT("Could not decode Inventory profile (%llu bytes): %hs"),
+            static_cast<unsigned long long>(Json.size()), Error.what());
         return {};
     }
 }
@@ -73,7 +80,7 @@ TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeUser(const FString& Json
     std::shared_ptr<const magritte::Graph>* OutGraph)
 {
     const auto Utf8 = StringCast<UTF8CHAR>(*Json, Json.Len());
-    return DecodeUserUtf8(std::string(reinterpret_cast<const char*>(Utf8.Get()), Utf8.Length()), &UserId, MaximumPreviewGraphBytes, OutGraph);
+    return DecodeUserUtf8(std::string(reinterpret_cast<const char*>(Utf8.Get()), Utf8.Length()), &UserId, PreviewGraphLimits, OutGraph);
 }
 
 namespace
@@ -88,7 +95,7 @@ TOptional<FCFMagritteBinding> DecodeProfileReply(TConstArrayView<uint8> Body, co
 
     if (Body.Num() < 4 || FMemory::Memcmp(Body.GetData(), "ZLIB", 4) != 0)
     {
-        return DecodeUserUtf8(std::string(reinterpret_cast<const char*>(Body.GetData()), Body.Num()), UserId, MaximumGraphBytes, OutGraph);
+        return DecodeUserUtf8(std::string(reinterpret_cast<const char*>(Body.GetData()), Body.Num()), UserId, GatewayGraphLimits, OutGraph);
     }
     if (Body.Num() <= ZlibHeaderBytes)
     {
@@ -108,7 +115,7 @@ TOptional<FCFMagritteBinding> DecodeProfileReply(TConstArrayView<uint8> Body, co
     {
         return {};
     }
-    return DecodeUserUtf8(Json, UserId, MaximumGraphBytes, OutGraph);
+    return DecodeUserUtf8(Json, UserId, GatewayGraphLimits, OutGraph);
 }
 
 }

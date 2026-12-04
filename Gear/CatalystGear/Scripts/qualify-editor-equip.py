@@ -19,7 +19,7 @@ def main():
     parser.add_argument('--prototype-identities', type=Path,
                         help='Directory containing the matching server credentials and sign-in.json.')
     parser.add_argument('--inventory-snapshot', type=Path,
-                        help='Resume an existing local development inventory with --serve.')
+                        help='Resume a local snapshot with --serve, or browse a read-only copy with --play-in-editor.')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--play-in-editor', action='store_true',
                       help='Exercise FirstPlanet’s Inventory panel in ThatGame Play-in-Editor.')
@@ -28,8 +28,8 @@ def main():
     args = parser.parse_args()
     if (args.play_in_editor or args.serve) and not args.saved_gateway_settings:
         parser.error('ThatGame and manual serving require the saved local Gateway profile.')
-    if args.inventory_snapshot and (not args.serve or not args.inventory_snapshot.is_file()):
-        parser.error('An existing inventory snapshot can only be supplied to --serve.')
+    if args.inventory_snapshot and (not (args.serve or args.play_in_editor) or not args.inventory_snapshot.is_file()):
+        parser.error('Supply an existing snapshot with --serve or --play-in-editor.')
     if bool(args.saved_gateway_settings) != bool(args.prototype_identities):
         parser.error('Saved Gateway settings and prototype identities must be supplied together.')
 
@@ -40,7 +40,14 @@ def main():
 
     output = args.output.resolve()
     output.mkdir(parents=True, mode=0o700)
-    snapshot = args.inventory_snapshot.resolve() if args.inventory_snapshot else output / 'inventory.ston'
+    browse_snapshot = args.play_in_editor and args.inventory_snapshot is not None
+    snapshot = output / 'inventory.ston'
+    snapshot_before = None
+    if browse_snapshot:
+        snapshot_before = args.inventory_snapshot.read_bytes()
+        snapshot.write_bytes(snapshot_before)
+    elif args.inventory_snapshot:
+        snapshot = args.inventory_snapshot.resolve()
     saved = args.saved_gateway_settings.resolve() if args.saved_gateway_settings else None
     settings_before = saved.read_bytes() if saved else None
     proof_file = None
@@ -101,7 +108,8 @@ def main():
     if args.play_in_editor:
         seed += ' , CGEditorEquipGatewayFixture weaponRows , { CGEditorEquipGatewayFixture modRow }'
     seed_command = '' if args.inventory_snapshot else f"inventory replaceReadRows: ({seed}) forOwner: 'editor-ada'."
-    application = 'CGEditorEquipLatencyFixture' if args.play_in_editor else 'CGEditorEquipGatewayFixture'
+    application = ('CGEditorEquipLatencyFixture' if args.play_in_editor and not browse_snapshot
+                   else 'CGEditorEquipGatewayFixture')
     connect.rpc(args, output, 'dispatch', f'''| run |
 run := CCNativeInteropRun new start: [
  {'' if args.serve else '| lease | lease := CCNativeMcpLease forRunningServers.'}
@@ -186,6 +194,7 @@ Smalltalk globals at: {quote(name)} asSymbol put: run. run snapshot''')
             return
         connect.write(fixture, dict(
             address=address, certificate=str(client_certificate), key=str(client_key), trust=str(trust),
+            browseSavedInventory=browse_snapshot,
             **(dict(gatewayName=gateway_name, existingProofFile=str(proof_file)) if saved else {})))
         executable = args.engine.resolve() / 'Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor'
         report = output / 'report'
@@ -218,9 +227,12 @@ run snapshot''')
             evidence = connect.finish_gt(args, output)
     if not all(evidence[key] for key in ('workerStopped', 'queueEmpty', 'buffersReleased')) or evidence['failures']:
         raise RuntimeError(f'Gear Runtime did not complete cleanly: {evidence}')
-    if (evidence['loadedItem'], evidence['loadedSlot']) != ('pointman-owned-1', 'Chest'):
+    if browse_snapshot:
+        if snapshot.read_bytes() != snapshot_before or args.inventory_snapshot.read_bytes() != snapshot_before:
+            raise RuntimeError('Browsing Inventory changed the saved snapshot.')
+    elif (evidence['loadedItem'], evidence['loadedSlot']) != ('pointman-owned-1', 'Chest'):
         raise RuntimeError(f'Snapshot reload did not show the committed Pointman equip: {evidence}')
-    if args.play_in_editor:
+    if args.play_in_editor and not browse_snapshot:
         if sorted(evidence['loadedWeapons']) != [['primary-owned-1', 'MeleeWeapon'], ['sidearm-owned-1', 'RangedWeapon']]:
             raise RuntimeError('The committed primary weapon and sidearm were missing after snapshot reload.')
         if evidence['savedGearSets']:

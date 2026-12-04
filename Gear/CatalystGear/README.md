@@ -40,3 +40,7 @@ that development Runtime.
 To resume an existing development Inventory with `--serve`, pass its snapshot
 using `--inventory-snapshot`. With that option the service loads the existing
 items and saved sets. FirstPlanet qualification uses a separate snapshot.
+
+Use `--play-in-editor --inventory-snapshot <path>` to open Inventory against a
+copy of a saved loadout. This checks the full profile in FirstPlanet and
+verifies that browsing preserves the snapshot.
