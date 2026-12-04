@@ -23,3 +23,9 @@ the editor's settings file and `--prototype-identities` with the matching
 development identities directory. The qualification reuses the active profile's
 address and certificate pin. It reads the development proofs from `sign-in.json`
 and runs a disposable Gear Inventory snapshot with one owned Pointman.
+
+Use `--play-in-editor` with the ThatGame project to qualify its actual
+FirstPlanet Inventory view and the wearable equip path. Use `--serve` with the
+same saved profile and development identities to keep the local Prototype
+Gateway available for manual editor play. Create the printed stop file to stop
+that development Runtime.

@@ -1,6 +1,7 @@
 #include "CGEditorLoadout.h"
 
 #include "CCEditorGateways.h"
+#include "CGEditorEquipIntent.h"
 #include "Dom/JsonValue.h"
 #include "Editor.h"
 #include "Serialization/JsonSerializer.h"
@@ -14,8 +15,6 @@
 namespace
 {
 constexpr uint16 OpenLoadoutOperation = 109;
-constexpr uint16 EquipWearableOperation = 110;
-constexpr int32 MaximumItemIdentifierBytes = 256;
 constexpr int32 MaximumLoadoutBytes = 1024 * 1024;
 }
 
@@ -87,22 +86,8 @@ bool SCGEditorLoadout::Equip(const FString& Item)
     {
         return false;
     }
-    const auto ItemBytes = StringCast<UTF8CHAR>(*Choice->Identifier, Choice->Identifier.Len());
-    if (ItemBytes.Length() > MaximumItemIdentifierBytes)
-    {
-        return false;
-    }
-
-    // Bind the intent to the observed Users subject even if the Gateway signs in another user.
-    const TArray<TSharedPtr<FJsonValue>> Command = {
-        MakeShared<FJsonValueString>(Users->GetUserIdentifier()), MakeShared<FJsonValueString>(Choice->Identifier)};
-    FString Json;
-    if (!FJsonSerializer::Serialize(Command, TJsonWriterFactory<>::Create(&Json)))
-    {
-        return false;
-    }
-    const auto Bytes = StringCast<UTF8CHAR>(*Json, Json.Len());
-    return Request(EquipWearableOperation, MakeArrayView(reinterpret_cast<const uint8*>(Bytes.Get()), Bytes.Length()));
+    const auto Body = CGEditorEquipIntent::Encode(Users->GetUserIdentifier(), Choice->Identifier);
+    return !Body.IsEmpty() && Request(CGEditorEquipIntent::Operation, Body);
 }
 
 bool SCGEditorLoadout::HasCurrentSession() const
@@ -140,7 +125,7 @@ void SCGEditorLoadout::Complete(const FCCConnectReply& Reply)
     {
         return;
     }
-    const bool bEquip = PendingOperation == EquipWearableOperation;
+    const bool bEquip = PendingOperation == CGEditorEquipIntent::Operation;
     const bool bSucceeded = Reply.Operation == PendingOperation && Reply.Status == 0;
     PendingRequest = 0;
     PendingOperation = 0;
@@ -199,7 +184,7 @@ FText SCGEditorLoadout::Status() const
     }
     if (PendingRequest)
     {
-        return PendingOperation == EquipWearableOperation
+        return PendingOperation == CGEditorEquipIntent::Operation
             ? LOCTEXT("Equipping", "Equipping…") : LOCTEXT("Opening", "Opening inventory…");
     }
     return LastError;

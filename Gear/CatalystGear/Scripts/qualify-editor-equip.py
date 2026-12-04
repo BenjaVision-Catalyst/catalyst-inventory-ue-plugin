@@ -18,7 +18,14 @@ def main():
                         help='Use the active loopback Gateway in the existing editor settings.')
     parser.add_argument('--prototype-identities', type=Path,
                         help='Directory containing the matching server credentials and sign-in.json.')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--play-in-editor', action='store_true',
+                      help='Exercise FirstPlanet’s Inventory panel in ThatGame Play-in-Editor.')
+    mode.add_argument('--serve', action='store_true',
+                      help='Keep a local development Runtime available for manual editor testing.')
     args = parser.parse_args()
+    if (args.play_in_editor or args.serve) and not args.saved_gateway_settings:
+        parser.error('ThatGame and manual serving require the saved local Gateway profile.')
     if bool(args.saved_gateway_settings) != bool(args.prototype_identities):
         parser.error('Saved Gateway settings and prototype identities must be supplied together.')
 
@@ -71,15 +78,21 @@ def main():
         role='server', bind=bind, server_name=server_name, capacity=16,
         certificate=str(server / 'certificate.der'), private_key=str(server / 'private-key.der'),
         trusted_certificate=str(client_certificate)))
+    duration = 240 if args.play_in_editor else 90
+    stop_path = output / 'stop'
+    deadline = '' if args.serve else f' or: [worker clock currentMillis - started >= {duration * 1000}]'
+    enter = '' if args.serve else '[lease during: ['
+    leave = ('' if args.serve else
+             f"]] ensure: [CRPlatform current writeConnectEvidence: lease snapshot to: {connect.st(output / 'gt-mcp-gate.json')}]")
     name = 'CGEditorEquip' + uuid.uuid4().hex
     connect.write(output / 'owner.json', dict(globalName=name))
     quote = connect.st
     proof_source = (f"((STONJSON fromString: {quote(proof_file)} asFileReference contents) at: 'signInProofs') first: 2"
                     if proof_file else 'nil')
     connect.rpc(args, output, 'dispatch', f'''| run |
-run := CCNativeInteropRun new start: [ | lease |
- lease := CCNativeMcpLease forRunningServers.
- [lease during: [
+run := CCNativeInteropRun new start: [
+ {'' if args.serve else '| lease | lease := CCNativeMcpLease forRunningServers.'}
+ {enter}
  | configuration inventoryConfiguration worker inventory service watch started announced persisted |
  configuration := CCQuicConfiguration new
    nativeOptionsJson: {quote(output / 'options.json')} asFileReference contents;
@@ -117,8 +130,7 @@ run := CCNativeInteropRun new start: [ | lease |
     CRPlatform current writeConnectEvidence: (Dictionary new at: 'port' put: (statistics at: #port); yourself)
       to: {quote(output / 'ready.json')}.
     announced := true].
-   ((CRPlatform current connectFileExists: {quote(output / 'stop')})
-    or: [worker clock currentMillis - started >= 90000])
+   ((CRPlatform current connectFileExists: {quote(stop_path)}){deadline})
      ifTrue: [CRStopWorker new] ifFalse: [CRIdleWorkUnit new]]
   key: #editorEquip intervalMillis: 2 scheduledMillis: started.
  worker scheduler addRuntimeSchedule: watch.
@@ -141,7 +153,7 @@ run := CCNativeInteropRun new start: [ | lease |
    at: 'service' put: service status;
    at: 'failures' put: (worker workerHandle failedWorkUnitExecutions asArray collect: [:failure | failure errorMessage]);
    yourself) to: {quote(output / 'evidence.json')}.
- ]] ensure: [CRPlatform current writeConnectEvidence: lease snapshot to: {quote(output / 'gt-mcp-gate.json')}]].
+ {leave}].
 Smalltalk globals at: {quote(name)} asSymbol put: run. run snapshot''')
     try:
         ready = connect.wait_json(output / 'ready.json', timeout=20)
@@ -149,25 +161,44 @@ Smalltalk globals at: {quote(name)} asSymbol put: run. run snapshot''')
         address = f'127.0.0.1:{ready["port"]}'
         if saved and address != bind:
             raise RuntimeError('The qualification Gateway opened a different address.')
+        if args.serve:
+            print(f'{gateway_name} is ready at {address}. Stop file: {stop_path}', flush=True)
+            import time
+            while not stop_path.exists() and not (output / 'evidence.json').exists():
+                time.sleep(.5)
+            return
         connect.write(fixture, dict(
             address=address, certificate=str(client_certificate), key=str(client_key), trust=str(trust),
             **(dict(gatewayName=gateway_name, existingProofFile=str(proof_file)) if saved else {})))
         executable = args.engine.resolve() / 'Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor'
         report = output / 'report'
         report.mkdir()
-        command = [str(executable), str(args.project.resolve()), '-unattended', '-nop4', '-nullrhi', '-nosound',
+        test_name = 'ThatGame.Inventory.ActiveGateway' if args.play_in_editor else 'Catalyst.Gear.Editor.Equip'
+        fixture_argument = 'TGCInventoryGatewayFixture' if args.play_in_editor else 'CGEquipFixture'
+        rendering = [] if args.play_in_editor else ['-nullrhi']
+        command = [str(executable), str(args.project.resolve()), '-unattended', '-nop4', *rendering, '-nosound',
                    '-nosplash', '-stdout', '-FullStdOutLogOutput', '-TestExit=Automation Test Queue Empty',
-                   '-ExecCmds=Automation RunTests Catalyst.Gear.Editor.Equip',
+                   f'-ExecCmds=Automation RunTests {test_name}',
                    f'-ReportExportPath={report}', f'-abslog={report / "editor.log"}',
-                   f'-CCGatewaySettings={saved or output / "gateways.json"}', f'-CGEquipFixture={fixture}']
+                   f'-CCGatewaySettings={saved or output / "gateways.json"}', f'-{fixture_argument}={fixture}']
         with (report / 'console.log').open('w') as log:
-            subprocess.run(command, check=True, timeout=85, stdout=log, stderr=subprocess.STDOUT)
+            subprocess.run(command, check=True, timeout=duration - 5, stdout=log, stderr=subprocess.STDOUT)
         tests = json.loads((report / 'index.json').read_text(encoding='utf-8-sig'))['tests']
         if len(tests) != 1 or tests[0]['state'] != 'Success':
             raise RuntimeError(f'UE Gear equip failed. See {report}')
     finally:
-        (output / 'stop').touch()
-        evidence = connect.finish_gt(args, output)
+        stop_path.touch()
+        if args.serve:
+            evidence = connect.wait_json(output / 'evidence.json')
+            connect.rpc(args, output, 'join', f'''
+| run |
+run := Smalltalk globals at: {quote(name)} asSymbol.
+run waitForMillis: 1000.
+self assert: run isFinished.
+Smalltalk globals removeKey: {quote(name)} asSymbol.
+run snapshot''')
+        else:
+            evidence = connect.finish_gt(args, output)
     if not all(evidence[key] for key in ('workerStopped', 'queueEmpty', 'buffersReleased')) or evidence['failures']:
         raise RuntimeError(f'Gear Runtime did not complete cleanly: {evidence}')
     if (evidence['loadedItem'], evidence['loadedSlot']) != ('pointman-owned-1', 'Chest'):

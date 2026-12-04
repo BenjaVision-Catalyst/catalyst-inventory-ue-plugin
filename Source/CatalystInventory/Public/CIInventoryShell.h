@@ -41,6 +41,10 @@ public:
     void SetResourceActions(FCIInventoryResourceActions Actions);
     void RestoreSavedSetsState(const UCIInventoryShell& Previous);
 #if WITH_DEV_AUTOMATION_TESTS
+    TOptional<FCIInventorySlotPicker> GetSlotPickerForTest(const FCFMagritteBinding& Slot) const
+    {
+        return SlotPickerSource ? SlotPickerSource(Slot) : TOptional<FCIInventorySlotPicker>();
+    }
     FIntPoint GetFocusedGridCellForTest() const;
     FText GetInspectorLabelForTest() const;
     double GetGridTileLiftForTest(FIntPoint Cell) const;
