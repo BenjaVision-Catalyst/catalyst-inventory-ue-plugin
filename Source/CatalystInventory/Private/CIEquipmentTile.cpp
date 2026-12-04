@@ -151,6 +151,19 @@ bool UCIEquipmentTile::UsesSplitMarkerFooter() const
     return !IsRowPresentation() && (PresentationKind == TEXT("gear") || PresentationKind == TEXT("weapon"));
 }
 
+float UCIEquipmentTile::GetMarkerRowHeight() const
+{
+    const auto& Style = GetEquipmentTheme();
+    if (!UsesSplitMarkerFooter())
+    {
+        return Style.MarkerSize;
+    }
+    const auto& Theme = GetInventoryTheme();
+    const float LargestMarker = FMath::Max3(Theme.ModSquareSize,
+        Theme.MajorAttributeCircleSize, Theme.MinorAttributeCircleSize);
+    return FMath::Max(Style.MarkerSize, LargestMarker + Style.MaximumMarkerInset);
+}
+
 void UCIEquipmentTile::RefreshMarkers()
 {
     if (!LeftMarkers || !RightAttributes)
@@ -161,7 +174,10 @@ void UCIEquipmentTile::RefreshMarkers()
     LeftMarkers->ClearChildren();
     RightAttributes->ClearChildren();
     const auto& Style = GetEquipmentTheme();
-    const float ModSquareSize = UsesSplitMarkerFooter() ? GetInventoryTheme().ModSquareSize : Style.GlyphMarkerWidth;
+    const bool bSplitFooter = UsesSplitMarkerFooter();
+    const float ModSquareSize = bSplitFooter ? GetInventoryTheme().ModSquareSize : Style.GlyphMarkerWidth;
+    const float RowHeight = GetMarkerRowHeight();
+    const float MaximumBadgeSpace = bSplitFooter ? Style.MaximumMarkerInset : 0.f;
     for (const auto& Slot : ModSlots)
     {
         const bool bFilled = !Slot.Value.IsEmpty();
@@ -170,7 +186,8 @@ void UCIEquipmentTile::RefreshMarkers()
             bFilled ? Tint : FLinearColor::Transparent, 0.f, Tint, 1.f);
         LeftMarkers->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, Style.MarkerGap, 0)
         [
-            SNew(SBox).WidthOverride(ModSquareSize).HeightOverride(Style.MarkerSize)
+            SNew(SBox).WidthOverride(ModSquareSize).HeightOverride(RowHeight)
+            .Padding(FMargin(0.f, 0.f, 0.f, MaximumBadgeSpace))
             .HAlign(HAlign_Center).VAlign(VAlign_Center)
             .ToolTipText(FText::FromString(bFilled ? Slot.Key + TEXT(": ") + Slot.Value : Slot.Key))
             [
@@ -220,17 +237,17 @@ void UCIEquipmentTile::AddAttributeMarker(SHorizontalBox& Box, const FString& Id
     {
         return;
     }
-    const float MaximumInset = bMaximum ? Style.MaximumMarkerInset : 0.f;
+    const float MaximumBadgeSpace = UsesSplitMarkerFooter() || bMaximum ? Style.MaximumMarkerInset : 0.f;
     const float Diameter = Size > 0.f ? Size : CIInventoryAttributeIcon::Diameter;
     Box.AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, Style.MarkerGap, 0)
     [
         SNew(SBox)
         .WidthOverride(Diameter)
-        .HeightOverride(Style.MarkerSize)
+        .HeightOverride(GetMarkerRowHeight())
         .ToolTipText(AttributeLabels.Contains(Id) ? AttributeLabels.FindRef(Id) : FText::FromString(Id))
         [
             SNew(SOverlay)
-            + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(FMargin(0, 0, 0, MaximumInset))
+            + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 0.f, MaximumBadgeSpace))
             [CIInventoryAttributeIcon::Build(*Tint, Diameter)]
             + SOverlay::Slot().VAlign(VAlign_Bottom).HAlign(HAlign_Center)
             [
@@ -282,7 +299,7 @@ TSharedRef<SWidget> UCIEquipmentTile::BuildInventoryContent()
                 + SOverlay::Slot().VAlign(VAlign_Bottom)
                 [
                     SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().FillWidth(1.f)
+                    + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Bottom)
                     .Padding(TAttribute<FMargin>::CreateLambda([this] {
                         const auto& Style = GetEquipmentTheme();
                         const float Left = GetMarkerLeftInset() - GetInventoryTheme().Spacing;

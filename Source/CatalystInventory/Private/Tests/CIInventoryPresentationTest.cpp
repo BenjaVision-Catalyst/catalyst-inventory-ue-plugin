@@ -455,6 +455,7 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
         auto Section = std::make_shared<magritte::Description>(*Modifiers.description);
         auto Minor = std::make_shared<magritte::Description>(*Section->children[0]);
         Minor->properties["metadata:ciAttributeIdentifier"] = magritte::Value("hazardProtection");
+        Minor->properties["metadata:ciMeterMillionths"] = magritte::Value(std::int64_t(1000000));
         Section->children[0] = Minor;
         Modifiers.description = Section;
 
@@ -481,6 +482,11 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
             }
             return nullptr;
         };
+        const auto MarkerCenter = [](const SWidget& Widget)
+        {
+            const auto& Geometry = Widget.GetPaintSpaceGeometry();
+            return Geometry.LocalToAbsolute(Geometry.GetLocalSize() * .5f);
+        };
         const auto& DefaultTheme = *GetDefault<UCIInventoryTileTheme>();
         TestEqual(TEXT("The default mod square is 10 Slate units"), DefaultTheme.ModSquareSize, 10.f);
         TestEqual(TEXT("The default major circle is 12 Slate units"), DefaultTheme.MajorAttributeCircleSize, 12.f);
@@ -491,7 +497,7 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
             auto* Theme = NewObject<UCIEquipmentTileTheme>(Tile.Get());
             Theme->FilledMod = FLinearColor::Green;
             Theme->EmptyMod = FLinearColor::Red;
-            Theme->ModSquareSize = 12.f;
+            Theme->ModSquareSize = FCStringAnsi::Strcmp(Kind, "gear") == 0 ? 10.f : 12.f;
             Theme->MajorAttributeCircleSize = 14.f;
             Theme->MinorAttributeCircleSize = 9.f;
             Tile->Theme = Theme;
@@ -527,8 +533,8 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
                     {
                         const auto SampleSocket = [&](int32 Index, int32 OffsetX, int32 OffsetY)
                         {
-                            const auto& Geometry = Mods->GetChildren()->GetChildAt(Index)->GetPaintSpaceGeometry();
-                            const auto Center = Geometry.LocalToAbsolute(Geometry.GetLocalSize() * .5f);
+                            const auto Socket = Mods->GetChildren()->GetChildAt(Index)->GetChildren()->GetChildAt(0);
+                            const auto Center = MarkerCenter(*Socket);
                             const int32 X = FMath::FloorToInt(Center.X) + OffsetX;
                             const int32 Y = FMath::FloorToInt(Center.Y) + OffsetY;
                             return X >= 0 && X < Width && Y >= 0 && Y < int32(Size.Y)
@@ -558,6 +564,20 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
                     const auto MinorWidth = Attributes->GetChildren()->GetChildAt(1)->GetDesiredSize().X;
                     TestEqual(TEXT("The major circle reads its theme size"), double(CoreWidth), double(Theme->MajorAttributeCircleSize));
                     TestEqual(TEXT("The minor circle reads its theme size"), double(MinorWidth), double(Theme->MinorAttributeCircleSize));
+                    if (Mods->GetChildren()->Num() == 2)
+                    {
+                        const auto Mod = Mods->GetChildren()->GetChildAt(0)->GetChildren()->GetChildAt(0);
+                        const auto CircleCenter = [&](int32 Index)
+                        {
+                            const auto Attribute = Attributes->GetChildren()->GetChildAt(Index);
+                            const auto Overlay = Attribute->GetChildren()->GetChildAt(0);
+                            return MarkerCenter(*Overlay->GetChildren()->GetChildAt(0));
+                        };
+                        const auto ModCenter = MarkerCenter(*Mod);
+                        TestTrue(TEXT("The mod square aligns with both circles, including the maximum roll"),
+                            FMath::IsNearlyEqual(ModCenter.Y, CircleCenter(0).Y, .1)
+                            && FMath::IsNearlyEqual(ModCenter.Y, CircleCenter(1).Y, .1));
+                    }
                 }
                 const auto ModPosition = Mods->GetPaintSpaceGeometry().GetAbsolutePosition();
                 const auto AttributePosition = Attributes->GetPaintSpaceGeometry().GetAbsolutePosition();

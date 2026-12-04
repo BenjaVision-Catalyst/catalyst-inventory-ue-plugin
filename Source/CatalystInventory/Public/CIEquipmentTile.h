@@ -98,6 +98,7 @@ protected:
 
 private:
     bool UsesSplitMarkerFooter() const;
+    float GetMarkerRowHeight() const;
     void RefreshMarkers();
 
     TSharedPtr<class SHorizontalBox> LeftMarkers;
