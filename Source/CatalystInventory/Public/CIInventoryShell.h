@@ -92,6 +92,7 @@ public:
     FIntPoint GetFocusedGridCellForTest() const;
     const class UCIInventoryTile* GetFocusedTileForTest() const;
     FText GetInspectorLabelForTest() const;
+    TSharedPtr<SWidget> GetInspectorWidgetForTest() const;
     double GetGridTileLiftForTest(FIntPoint Cell) const;
     TArray<FVector2D> GetFocusedTileOutlineForTest(FVector2D Size, bool bLifted) const;
     int32 GetResourceReflowTileCountForTest() const;

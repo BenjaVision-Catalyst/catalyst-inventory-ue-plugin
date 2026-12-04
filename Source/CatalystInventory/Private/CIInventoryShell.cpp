@@ -854,6 +854,7 @@ public:
     }
     void ScrollResourcesForTest() { ScrollResources(64.f); }
     TOptional<FCFMagritteBinding> GetLoadedInspectorForTest() const { return InspectorDetails; }
+    TSharedPtr<SWidget> GetInspectorWidgetForTest() const { return InspectorWidget; }
 
     bool ConfirmSlotChoiceForTest(const FCFMagritteBinding& Slot, const FString& Identifier)
     {
@@ -3760,7 +3761,9 @@ private:
         const auto* Theme = InventoryTheme.Get();
         auto ValueFont = Theme->InspectorTitleFont;
         ValueFont.Size = 22;
-        auto Grid = SNew(SVerticalBox);
+        auto UnitFont = ValueFont;
+        UnitFont.Size = 14;
+        auto Grid = SNew(SVerticalBox).Tag(TEXT("InventoryWeaponCoreStats"));
         TSharedPtr<SHorizontalBox> Row;
         int32 Index = 0;
         const auto AddStat = [&](const FText& Label, const FText& Value, const FString& Unit = FString())
@@ -3775,9 +3778,9 @@ private:
                 [SNew(STextBlock).Text(Value).Font(ValueFont).ColorAndOpacity(FLinearColor::White)];
             if (!Unit.IsEmpty())
             {
-                ValueLine->AddSlot().AutoWidth()
+                ValueLine->AddSlot().AutoWidth().VAlign(VAlign_Bottom).Padding(1.f, 0.f, 0.f, 1.f)
                 [
-                    SNew(STextBlock).Text(FText::FromString(Unit)).Font(ValueFont)
+                    SNew(STextBlock).Text(FText::FromString(Unit)).Font(UnitFont)
                     .ColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, .55f))
                 ];
             }
@@ -3799,7 +3802,8 @@ private:
             const auto Label = InspectorValue(Field->property("label"));
             const FString Name = Label.ToString();
             if (Name.Equals(TEXT("DPS"), ESearchCase::IgnoreCase)
-                || Name.Equals(TEXT("Damage per second"), ESearchCase::IgnoreCase))
+                || Name.Equals(TEXT("Damage per second"), ESearchCase::IgnoreCase)
+                || Name.Equals(TEXT("Headshot Damage"), ESearchCase::IgnoreCase))
             {
                 continue;
             }
@@ -3835,6 +3839,16 @@ private:
                 if (const auto Number = CIInventoryRowData::Number(Data))
                 {
                     Value = CIInventoryRowData::FormatCompactNumber(*Number);
+                }
+            }
+            else if (bReload)
+            {
+                if (const auto Seconds = CIInventoryRowData::Number(Data))
+                {
+                    FNumberFormattingOptions Format;
+                    Format.SetMinimumFractionalDigits(1);
+                    Format.SetMaximumFractionalDigits(1);
+                    Value = FText::AsNumber(*Seconds, &Format);
                 }
             }
             AddStat(Label, Value, Unit);
@@ -5015,6 +5029,11 @@ FIntPoint UCIInventoryShell::GetFocusedGridCellForTest() const
 const UCIInventoryTile* UCIInventoryShell::GetFocusedTileForTest() const
 {
     return Shell ? Shell->GetSelectedTile() : nullptr;
+}
+
+TSharedPtr<SWidget> UCIInventoryShell::GetInspectorWidgetForTest() const
+{
+    return Shell ? Shell->GetInspectorWidgetForTest() : nullptr;
 }
 
 int32 UCIInventoryShell::GetInspectorStrokeCountForTest() const

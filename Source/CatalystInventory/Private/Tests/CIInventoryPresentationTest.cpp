@@ -25,6 +25,8 @@
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/Text/STextBlock.h"
 
+#include <algorithm>
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCIInventoryPresentationTest,
     "Catalyst.Inventory.MagrittePresentation",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -636,11 +638,36 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
     {
         return false;
     }
-    const auto User = CIInventoryProfile::DecodeUser(Json, TEXT("inventory-fixture"));
-    if (!TestTrue(TEXT("Decode the weapon profile"), User.IsSet()))
+    std::shared_ptr<const magritte::Graph> ProfileGraph;
+    const auto OriginalUser = CIInventoryProfile::DecodeUser(Json, TEXT("inventory-fixture"), &ProfileGraph);
+    if (!TestTrue(TEXT("Decode the weapon profile"), OriginalUser.IsSet()))
     {
         return false;
     }
+
+    // Exercise the same formatted values sent by the Gateway, including its extra headshot stat.
+    const auto InspectableGraph = std::make_shared<magritte::Graph>(*ProfileGraph);
+    auto StatsModel = InspectableGraph->objects.find("item:pathfinder-carbine:inspector:stats");
+    if (!TestTrue(TEXT("The weapon fixture has a Core Stats model"), StatsModel != InspectableGraph->objects.end()))
+    {
+        return false;
+    }
+    auto StatsDescription = std::make_shared<magritte::Description>(*StatsModel->second.description);
+    const auto ReloadField = std::find_if(StatsDescription->children.begin(), StatsDescription->children.end(),
+        [](const auto& Field) { return CIInventoryRowData::DisplayValue(Field->property("label")).ToString() == TEXT("Reload time"); });
+    if (!TestTrue(TEXT("The fixture has reload time"), ReloadField != StatsDescription->children.end()))
+    {
+        return false;
+    }
+    StatsModel->second.values[(*ReloadField)->id] = magritte::Value("1.74 s");
+    auto Headshot = std::make_shared<magritte::Description>(**ReloadField);
+    Headshot->id = "fixtureHeadshotDamage";
+    Headshot->properties["label"] = magritte::Value("Headshot Damage");
+    Headshot->properties["priority"] = magritte::Value(std::int64_t(60));
+    StatsModel->second.values[Headshot->id] = magritte::Value("100%");
+    StatsDescription->children.push_back(Headshot);
+    StatsModel->second.description = StatsDescription;
+    const auto User = FCFMagritteBinding::Find(InspectableGraph, OriginalUser->ObjectId());
     const auto Inventory = User->Follow("profile")->Follow("inventory");
     const auto Gear = Inventory->Follow("gear");
     if (!TestTrue(TEXT("The combined preview keeps the gadget and gear slots"), Gear
@@ -811,6 +838,54 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                 Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels);
             }
             BeginCleanup(Renderer);
+
+            const auto FindCoreStats = [](const auto& Find, const TSharedRef<SWidget>& Widget) -> TSharedPtr<SWidget> {
+                if (Widget->GetTag() == TEXT("InventoryWeaponCoreStats"))
+                {
+                    return Widget;
+                }
+                auto* Children = Widget->GetChildren();
+                for (int32 Index = 0; Index < Children->Num(); ++Index)
+                {
+                    if (auto Match = Find(Find, Children->GetChildAt(Index)))
+                    {
+                        return Match;
+                    }
+                }
+                return nullptr;
+            };
+            const auto Inspector = Shell->GetInspectorWidgetForTest();
+            const auto StatsGrid = Inspector ? FindCoreStats(FindCoreStats, Inspector.ToSharedRef()) : nullptr;
+            if (TestTrue(TEXT("The weapon inspector renders the Core Stats grid"), StatsGrid.IsValid())
+                && TestEqual(TEXT("Core Stats uses two rows"), StatsGrid->GetChildren()->Num(), 2))
+            {
+                const auto Upper = StatsGrid->GetChildren()->GetChildAt(0);
+                const auto Lower = StatsGrid->GetChildren()->GetChildAt(1);
+                TestEqual(TEXT("The first row shows damage, fire rate and magazine"), Upper->GetChildren()->Num(), 3);
+                if (TestEqual(TEXT("Only range and reload time occupy the second row"), Lower->GetChildren()->Num(), 2))
+                {
+                    const TCHAR* Labels[] = {TEXT("Optimal Range"), TEXT("Reload time")};
+                    const TCHAR* Units[] = {TEXT("m"), TEXT("s")};
+                    for (int32 Index = 0; Index < 2; ++Index)
+                    {
+                        const auto Cell = Lower->GetChildren()->GetChildAt(Index);
+                        const auto Label = StaticCastSharedRef<STextBlock>(Cell->GetChildren()->GetChildAt(0));
+                        const auto ValueLine = Cell->GetChildren()->GetChildAt(1);
+                        const auto Value = StaticCastSharedRef<STextBlock>(ValueLine->GetChildren()->GetChildAt(0));
+                        const auto Unit = StaticCastSharedRef<STextBlock>(ValueLine->GetChildren()->GetChildAt(1));
+                        TestEqual(TEXT("The long label appears in its own cell"), Label->GetText().ToString(), FString(Labels[Index]));
+                        TestTrue(TEXT("The full label fits at the rendered width"),
+                            Label->GetPaintSpaceGeometry().GetLocalSize().X + .5 >= Label->GetDesiredSize().X);
+                        TestEqual(TEXT("The stat retains its unit"), Unit->GetText().ToString(), FString(Units[Index]));
+                        TestTrue(TEXT("The unit font is smaller than the value font"), Unit->GetFont().Size < Value->GetFont().Size);
+                        if (Index == 1)
+                        {
+                            TestEqual(TEXT("Reload time rounds to one decimal place"), Value->GetText().ToString(), FString(TEXT("1.7")));
+                        }
+                    }
+                }
+            }
+
             const int32 Width = int32(Size.X);
             if (TestTrue(TEXT("Capture the projected frame and its original tile bounds"),
                 Flat.Num() == 4 && Lifted.Num() == 4 && Pixels.Num() == Width * int32(Size.Y)))
