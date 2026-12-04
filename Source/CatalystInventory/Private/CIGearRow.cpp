@@ -71,7 +71,11 @@ void UCIGearRow::BindItem(const FCFMagritteBinding& Item)
                 for (const auto& Field : PrimaryCard->Describe().orderedChildren())
                 {
                     FPrimaryAttribute Result;
-                    Result.Id = ReadIdentifier(Field->property("label"));
+                    Result.Id = ReadIdentifier(Field->property("metadata:ciAttributeIdentifier"));
+                    if (Result.Id.IsEmpty())
+                    {
+                        Result.Id = ReadIdentifier(Field->property("label"));
+                    }
                     Result.Type = ReadIdentifier(Field->property("metadata:ciAttributeType"));
                     if (!Result.Id.IsEmpty() && !Result.Type.IsEmpty()
                         && !CIInventoryRowData::DisplayValue(PrimaryCard->Read(*Field)).IsEmpty())

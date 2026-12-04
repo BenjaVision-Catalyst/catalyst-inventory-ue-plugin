@@ -101,6 +101,8 @@ private:
 
     TSharedPtr<class SHorizontalBox> Markers;
     TArray<TPair<FString, FString>> ModSlots;
+    TMap<FString, FText> AttributeLabels;
+    TArray<FString> MaxedAttributes;
 
     FString BrandId, TalentId;
     FSlateBrush BrandBrush, TalentBrush;

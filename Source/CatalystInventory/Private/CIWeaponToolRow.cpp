@@ -15,7 +15,7 @@ namespace
 {
 bool IsToolRowKind(const FString& Kind)
 {
-    return Kind == TEXT("tool") || Kind == TEXT("weapon") || Kind == TEXT("gadget");
+    return Kind == TEXT("tool") || Kind == TEXT("weapon") || Kind == TEXT("gadget") || Kind == TEXT("mod");
 }
 }
 
@@ -80,7 +80,16 @@ TArray<UCIWeaponToolRow::FStat> UCIWeaponToolRow::ReadStats(const FCFMagritteBin
     }
     if (Result.IsEmpty())
     {
-        if (const auto StatsCard = CIInventoryRowData::Card(Item, "stats"))
+        auto StatsCard = CIInventoryRowData::Card(Item, "stats");
+        if (!StatsCard && CIInventoryRowData::Read(Item, "presentationKind").ToString() == TEXT("mod"))
+        {
+            StatsCard = CIInventoryRowData::Card(Item, "primary");
+            if (!StatsCard)
+            {
+                StatsCard = CIInventoryRowData::Card(Item, "modifiers");
+            }
+        }
+        if (StatsCard)
         {
             for (const auto& Field : StatsCard->Describe().orderedChildren())
             {

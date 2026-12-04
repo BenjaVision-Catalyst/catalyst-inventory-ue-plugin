@@ -99,7 +99,7 @@ def main():
         seed += '. CGEditorEquipGatewayFixture alternateChestItem'
     seed += '}'
     if args.play_in_editor:
-        seed += ' , CGEditorEquipGatewayFixture weaponRows'
+        seed += ' , CGEditorEquipGatewayFixture weaponRows , { CGEditorEquipGatewayFixture modRow }'
     seed_command = '' if args.inventory_snapshot else f"inventory replaceReadRows: ({seed}) forOwner: 'editor-ada'."
     application = 'CGEditorEquipLatencyFixture' if args.play_in_editor else 'CGEditorEquipGatewayFixture'
     connect.rpc(args, output, 'dispatch', f'''| run |

@@ -29,6 +29,9 @@ FirstPlanet Inventory view. The selected item appears as soon as the player
 confirms a slot choice. Successful replies keep the displayed loadout steady.
 A rejected choice restores the committed slot and alerts the player. The test
 delays equip replies and rejects a weapon move to cover both outcomes.
+Gear projects the saved item instance into the existing Inventory tile and
+inspector. The qualification checks rolled attributes, talent text, weapon
+stats and mod storage alongside the equip flow.
 
 Use `--serve` with the same saved profile and development identities to keep the local Prototype
 Gateway available for manual editor play. Create the printed stop file to stop

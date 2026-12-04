@@ -166,7 +166,11 @@ void UCIEquipmentRow::BindItem(const FCFMagritteBinding& Item)
         {
             const auto Visibility = Field->property("visible");
             const auto* Visible = std::get_if<bool>(&Visibility.data);
-            const FString Id = ReadIdentifier(Field->property("label"));
+            FString Id = ReadIdentifier(Field->property("metadata:ciAttributeIdentifier"));
+            if (Id.IsEmpty())
+            {
+                Id = ReadIdentifier(Field->property("label"));
+            }
             const FString Type = ReadIdentifier(Field->property("metadata:ciAttributeType"));
             if ((Visible && !*Visible) || Id.IsEmpty() || CIInventoryRowData::DisplayValue(Card->Read(*Field)).IsEmpty())
             {

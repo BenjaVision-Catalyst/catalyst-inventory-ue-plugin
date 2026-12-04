@@ -1,5 +1,6 @@
 #include "CIEquipmentTile.h"
 #include "CIInventoryAttributeIcon.h"
+#include "CIInventoryRowData.h"
 
 #include "Engine/Texture.h"
 #include "Presentation/CFMagritteBinding.h"
@@ -69,6 +70,8 @@ void UCIEquipmentTile::BindItem(const FCFMagritteBinding& Item)
     UtilityAttributes.Reset();
     BrandId.Reset();
     TalentId.Reset();
+    AttributeLabels.Reset();
+    MaxedAttributes.Reset();
     for (const auto& Field : Item.Describe().orderedChildren())
     {
         const auto Value = Item.Read(*Field);
@@ -90,8 +93,27 @@ void UCIEquipmentTile::BindItem(const FCFMagritteBinding& Item)
             }
         }
     }
+    for (const char* Kind : {"primary", "modifiers"})
+    {
+        if (const auto Card = CIInventoryRowData::Card(Item, Kind))
+        {
+            for (const auto& Field : Card->Describe().orderedChildren())
+            {
+                const auto Id = Identifier(Field->property("metadata:ciAttributeIdentifier"));
+                if (!Id.IsEmpty())
+                {
+                    AttributeLabels.Add(Id, CIInventoryRowData::DisplayValue(Field->property("label")));
+                    const auto Meter = Field->property("metadata:ciMeterMillionths");
+                    if (const auto* Fill = std::get_if<std::int64_t>(&Meter.data); Fill && *Fill >= 1000000)
+                    {
+                        MaxedAttributes.AddUnique(Id);
+                    }
+                }
+            }
+        }
+    }
     if (PresentationKind == TEXT("weapon") || PresentationKind == TEXT("tool") ||
-        PresentationKind == TEXT("gear") || PresentationKind == TEXT("gadget"))
+        PresentationKind == TEXT("gear") || PresentationKind == TEXT("gadget") || PresentationKind == TEXT("mod"))
     {
         bShowCount = false;
         bShowTier = bShowTier && PresentationKind != TEXT("gadget");
@@ -146,7 +168,7 @@ void UCIEquipmentTile::RefreshMarkers()
     }
     if (!IsRowPresentation())
     {
-        PopulateAttributes(*Markers, {});
+        PopulateAttributes(*Markers, MaxedAttributes);
     }
 }
 
@@ -183,7 +205,7 @@ void UCIEquipmentTile::AddAttributeMarker(SHorizontalBox& Box, const FString& Id
         SNew(SBox)
         .WidthOverride(Size > 0.f ? Size : CIInventoryAttributeIcon::Diameter)
         .HeightOverride(Size > 0.f ? Size : Style.MarkerSize)
-        .ToolTipText(FText::FromString(Id))
+        .ToolTipText(AttributeLabels.Contains(Id) ? AttributeLabels.FindRef(Id) : FText::FromString(Id))
         [
             SNew(SOverlay)
             + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(FMargin(0, 0, 0, MaximumInset))
