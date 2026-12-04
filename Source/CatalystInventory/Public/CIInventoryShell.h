@@ -38,6 +38,8 @@ public:
     void SetRenameSavedSetAction(TFunction<bool(FString, FString)> Action);
     void CloseSavedSetOptions();
     void SetCloseAction(FSimpleDelegate Action);
+    void SetPagedSources(TFunction<void(bool)> Resources, FCIInventoryInspectorSource Inspector);
+    void RefreshGridNavigation();
     void SetSlotPickerSource(FCIInventorySlotPickerSource Source);
     bool HasResourceInteraction() const;
     void SetResourceActions(FCIInventoryResourceActions Actions);
@@ -81,6 +83,12 @@ public:
     }
 
     bool ConfirmSlotChoiceForTest(const FCFMagritteBinding& Slot, const FString& Identifier) const;
+    bool OpenPagedPickerForTest(const FCFMagritteBinding& Slot) const;
+    int32 FocusLastChoiceForTest() const;
+    void ConfirmPagedChoiceForTest() const;
+    void CloseInventoryForTest() const;
+    void ScrollResourcesForTest() const;
+    TOptional<FCFMagritteBinding> GetLoadedInspectorForTest() const;
     FIntPoint GetFocusedGridCellForTest() const;
     const class UCIInventoryTile* GetFocusedTileForTest() const;
     FText GetInspectorLabelForTest() const;
@@ -126,6 +134,8 @@ private:
     FSimpleDelegate SavedSetConfirm;
     FSimpleDelegate CloseAction;
     FCIInventorySlotPickerSource SlotPickerSource;
+    TFunction<void(bool)> RequestResourcePage;
+    FCIInventoryInspectorSource InspectorSource;
     FCIInventoryResourceActions ResourceActions;
     bool bConfirmEquips = false;
     bool bRestoreSavedSetsOpen = false;

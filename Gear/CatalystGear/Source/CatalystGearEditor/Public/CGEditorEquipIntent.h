@@ -6,6 +6,7 @@ namespace CGEditorEquipIntent
 {
 inline constexpr uint16 Operation = 110;
 inline constexpr uint16 SlotOperation = 111;
+inline constexpr uint16 PagedSlotOperation = 115;
 
 CATALYSTGEAREDITOR_API bool IsWearableSlot(const FString& Slot);
 CATALYSTGEAREDITOR_API bool IsWeaponSlot(const FString& Slot);

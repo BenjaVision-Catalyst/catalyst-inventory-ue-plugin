@@ -647,6 +647,17 @@ public:
 
     void SetCloseAction(const FSimpleDelegate& Action) { OnClose = Action; }
     void SetSlotPickerSource(FCIInventorySlotPickerSource Source) { SlotPickerSource = MoveTemp(Source); }
+    void SetPagedSources(TFunction<void(bool)> Resources, FCIInventoryInspectorSource Inspector)
+    {
+        RequestResourcePage = MoveTemp(Resources);
+        InspectorSource = MoveTemp(Inspector);
+    }
+
+    void RefreshGridNavigation()
+    {
+        NavigationGrid.Reset();
+        LastGridViewport = FVector2D::ZeroVector;
+    }
     void SetResourceActions(FCIInventoryResourceActions Actions) { ResourceActions = MoveTemp(Actions); }
     bool HasResourceInteraction() const { return ResourceDropRequest.IsValid() || (ResourcePreviewTile.IsValid() && ResourceFrameHoldUntil == 0.0); }
 
@@ -750,6 +761,48 @@ public:
 
 #if WITH_DEV_AUTOMATION_TESTS
     int32 GetInspectorStrokeCount() const { return InspectorStrokes.Num(); }
+    bool OpenPagedPickerForTest(const FCFMagritteBinding& Slot)
+    {
+        for (int32 Row = 0; Row < NavigationRows.Num(); ++Row)
+        {
+            const int32 Column = NavigationRows[Row].Cells.IndexOfByPredicate([&Slot](const auto& Cell)
+            {
+                const auto* Tile = Cell.Tile.Get();
+                return Tile && Tile->GetInspectorItem() && Tile->GetInspectorItem()->ObjectId() == Slot.ObjectId();
+            });
+            if (Column != INDEX_NONE)
+            {
+                GridFocus = {Column, Row};
+                return OpenSlotPicker();
+            }
+        }
+        return false;
+    }
+
+    int32 FocusLastChoiceForTest()
+    {
+        if (!SlotPicker || SlotPicker->Choices.IsEmpty())
+        {
+            return 0;
+        }
+        MoveNavigation({0, SlotPicker->Choices.Num() - 1 - SlotChoice});
+        return SlotPicker->Choices.Num();
+    }
+
+    void ConfirmPagedChoiceForTest()
+    {
+        const FKeyEvent Confirm(EKeys::Gamepad_FaceButton_Bottom, FModifierKeysState(), 0, false, 0, 0);
+        OnKeyDown(GetCachedGeometry(), Confirm);
+    }
+
+    void CloseInventoryForTest()
+    {
+        const FKeyEvent Close(EKeys::BackSpace, FModifierKeysState(), 0, false, 0, 0);
+        OnKeyDown(GetCachedGeometry(), Close);
+    }
+    void ScrollResourcesForTest() { ScrollResources(64.f); }
+    TOptional<FCFMagritteBinding> GetLoadedInspectorForTest() const { return InspectorDetails; }
+
     bool ConfirmSlotChoiceForTest(const FCFMagritteBinding& Slot, const FString& Identifier)
     {
         for (int32 Row = 0; Row < NavigationRows.Num(); ++Row)
@@ -1576,6 +1629,12 @@ public:
         UWidget* ActivePanel = MainPanel.IsValid() ? MainPanel->GetActiveWidget() : nullptr;
         UWidget* Content = GetPanelContent(ActivePanel);
         SetNavigationGrid(HasNavigableGrid(ActionSection.Get()) ? Cast<UCFSpanGrid>(Content) : nullptr);
+        if (ActionSection.Get() == ResourcesSection && RequestResourcePage)
+        {
+            const bool bNearEnd = GridFocus.Y + 3 >= NavigationRows.Num();
+            RequestResourcePage(bNearEnd);
+        }
+        SyncPagedSlotChoices();
         if (ActionSection.Get() == ResourcesSection && RightStickScroll != 0.f && !OptionsWindow.IsValid() && !HasResourceInteraction())
         {
             const float Speed = 640.f * (1.f + 2.f * FMath::Square(RightStickScroll));
@@ -2011,15 +2070,43 @@ private:
         }
     }
 
-    void CreateSlotPickerRows(const TOptional<FCFMagritteBinding>& Equipped)
+    void SyncPagedSlotChoices()
+    {
+        if (!SlotPicker || !SlotPicker->AppendChoices)
+        {
+            return;
+        }
+        const int32 PreviousCount = SlotPicker->Choices.Num();
+        SlotPicker->AppendChoices(SlotPicker->Choices);
+        if (PreviousCount != SlotPicker->Choices.Num())
+        {
+            if (PreviousCount == 0)
+            {
+                SlotChoice = FMath::Max(0, SlotPicker->Choices.IndexOfByPredicate(
+                    [](const FCIInventorySlotChoice& Choice) { return Choice.bEquipped; }));
+            }
+            const auto* Tile = GetSelectedTile();
+            CreateSlotPickerRows(Tile ? Tile->GetInspectorItem() : TOptional<FCFMagritteBinding>(), PreviousCount);
+        }
+        if (SlotPicker->LoadMore && SlotChoice + 4 >= SlotPicker->Choices.Num())
+        {
+            SlotPicker->LoadMore();
+        }
+    }
+
+    void CreateSlotPickerRows(const TOptional<FCFMagritteBinding>& Equipped, int32 StartIndex = 0)
     {
         SlotPickerWidget.Reset();
-        SlotPickerRows.Reset();
-        SlotPickerRowGap = ActionSection.Get() == ApparelSection ? 0.f : 8.f;
-        const auto* Theme = InventoryTheme.Get();
-        SlotPickerRowHeight = GetDefault<UCIApparelRowTheme>()->RowHeight;
-        for (const auto& Choice : SlotPicker->Choices)
+        if (StartIndex == 0)
         {
+            SlotPickerRows.Reset();
+            SlotPickerRowGap = ActionSection.Get() == ApparelSection ? 0.f : 8.f;
+            SlotPickerRowHeight = GetDefault<UCIApparelRowTheme>()->RowHeight;
+        }
+        const auto* Theme = InventoryTheme.Get();
+        for (int32 Index = StartIndex; Index < SlotPicker->Choices.Num(); ++Index)
+        {
+            const auto& Choice = SlotPicker->Choices[Index];
             FString Kind;
             if (Choice.Item)
             {
@@ -2156,7 +2243,7 @@ private:
                 SNew(SBox).HeightOverride(SlotPickerHeadingHeight).VAlign(VAlign_Center)
                 [InspectorText(SlotPicker->Heading, Theme->GroupLabelFont)]
             ];
-        if (SlotPicker->Choices.IsEmpty())
+        if (SlotPicker->Choices.IsEmpty() && (!SlotPicker->IsLoaded || SlotPicker->IsLoaded()))
         {
             Content->AddSlot().AutoHeight()
             [InspectorText(NSLOCTEXT("Inventory", "NoCompatibleSlotItems", "No compatible items"), Theme->LabelFont)];
@@ -3032,8 +3119,13 @@ private:
         if (auto* Grid = NavigationGrid.Get())
         {
             Grid->ScrollWidgetIntoView(nullptr);
-            Grid->SetScrollOffset(FMath::Clamp(Grid->GetScrollOffset() + Amount,
-                0.f, FMath::Max(0.f, Grid->GetScrollOffsetOfEnd())));
+            const float EndOffset = FMath::Max(0.f, Grid->GetScrollOffsetOfEnd());
+            const float Offset = FMath::Clamp(Grid->GetScrollOffset() + Amount, 0.f, EndOffset);
+            Grid->SetScrollOffset(Offset);
+            if (RequestResourcePage && Amount > 0.f && EndOffset - Offset <= Amount)
+            {
+                RequestResourcePage(true);
+            }
         }
     }
 
@@ -3739,10 +3831,15 @@ private:
 
         const auto* Theme = InventoryTheme.Get();
         const float Scale = Layout.Scale * ProjectionRasterScale;
-        const auto& Item = Tile->GetInspectorItem();
+        const auto& TileItem = Tile->GetInspectorItem();
+        const auto Details = TileItem && InspectorSource && !TileItem->Follow("inspector")
+            ? InspectorSource(*TileItem) : TOptional<FCFMagritteBinding>();
+        const auto& Item = Details ? Details : TileItem;
         const uint32 Revision = Tile->GetItemPresentationRevision();
+        const bool bDetailsChanged = InspectorDetails.IsSet() != Details.IsSet()
+            || (Details && InspectorDetails && &InspectorDetails->Describe() != &Details->Describe());
         const bool bContentChanged = !InspectorWidget || InspectorTheme.Get() != Theme || InspectorTile.Get() != Tile
-            || InspectorItemRevision != Revision;
+            || InspectorItemRevision != Revision || bDetailsChanged;
         if (bContentChanged)
         {
             InspectorBrush = FSlateRoundedBoxBrush(Theme->Style.Background, 0.f, Theme->Style.Border, Theme->Style.Stroke);
@@ -3813,6 +3910,7 @@ private:
             InspectorTheme = Theme;
             InspectorTile = Tile;
             InspectorItemRevision = Revision;
+            InspectorDetails = Details;
             bInspectorScrollDirty = true;
         }
         const FVector2D Size(FMath::CeilToDouble(Layout.InspectorExtent.X * ProjectionRasterScale),
@@ -4448,6 +4546,9 @@ private:
     TSharedPtr<SWidget> SlotPickerWidget;
     FVector2D SlotPickerWidgetSize = FVector2D::ZeroVector;
     FCIInventorySlotPickerSource SlotPickerSource;
+    TFunction<void(bool)> RequestResourcePage;
+    FCIInventoryInspectorSource InspectorSource;
+    TOptional<FCFMagritteBinding> InspectorDetails;
     FCIInventoryResourceActions ResourceActions;
     FResourceDropTarget ResourceDropTarget{};
     FCFControllerHold ResourceDropHold{1000};
@@ -4576,6 +4677,24 @@ bool UCIInventoryShell::HasResourceInteraction() const
     return Shell && Shell->HasResourceInteraction();
 }
 
+void UCIInventoryShell::SetPagedSources(TFunction<void(bool)> Resources, FCIInventoryInspectorSource Inspector)
+{
+    RequestResourcePage = MoveTemp(Resources);
+    InspectorSource = MoveTemp(Inspector);
+    if (Shell)
+    {
+        Shell->SetPagedSources(RequestResourcePage, InspectorSource);
+    }
+}
+
+void UCIInventoryShell::RefreshGridNavigation()
+{
+    if (Shell)
+    {
+        Shell->RefreshGridNavigation();
+    }
+}
+
 void UCIInventoryShell::SetSlotPickerSource(FCIInventorySlotPickerSource Source)
 {
     SlotPickerSource = MoveTemp(Source);
@@ -4646,6 +4765,36 @@ void UCIInventoryShell::RestoreSavedSetsState(const UCIInventoryShell& Previous)
 bool UCIInventoryShell::ConfirmSlotChoiceForTest(const FCFMagritteBinding& Slot, const FString& Identifier) const
 {
     return Shell && Shell->ConfirmSlotChoiceForTest(Slot, Identifier);
+}
+
+bool UCIInventoryShell::OpenPagedPickerForTest(const FCFMagritteBinding& Slot) const
+{
+    return Shell && Shell->OpenPagedPickerForTest(Slot);
+}
+
+int32 UCIInventoryShell::FocusLastChoiceForTest() const
+{
+    return Shell ? Shell->FocusLastChoiceForTest() : 0;
+}
+
+void UCIInventoryShell::ConfirmPagedChoiceForTest() const
+{
+    if (Shell) { Shell->ConfirmPagedChoiceForTest(); }
+}
+
+void UCIInventoryShell::CloseInventoryForTest() const
+{
+    if (Shell) { Shell->CloseInventoryForTest(); }
+}
+
+void UCIInventoryShell::ScrollResourcesForTest() const
+{
+    if (Shell) { Shell->ScrollResourcesForTest(); }
+}
+
+TOptional<FCFMagritteBinding> UCIInventoryShell::GetLoadedInspectorForTest() const
+{
+    return Shell ? Shell->GetLoadedInspectorForTest() : TOptional<FCFMagritteBinding>();
 }
 
 FIntPoint UCIInventoryShell::GetFocusedGridCellForTest() const
@@ -4763,6 +4912,7 @@ TSharedRef<SWidget> UCIInventoryShell::RebuildWidget()
     Shell->SetSavedSetsState(bRestoreSavedSetsOpen, RestoredSavedSetIndex);
     Shell->RestoreSavedSetsPresentation(RestoredSavedSetsPresentation);
     Shell->SetSlotPickerSource(SlotPickerSource);
+    Shell->SetPagedSources(RequestResourcePage, InspectorSource);
     Shell->SetResourceActions(ResourceActions);
     Shell->RestoreHoldConfirmation(ESavedSetHold::Overwrite, RestoredOverwriteConfirmation);
     Shell->RestoreHoldConfirmation(ESavedSetHold::Delete, RestoredDeleteConfirmation);

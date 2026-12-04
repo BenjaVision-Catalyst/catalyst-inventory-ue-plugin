@@ -63,6 +63,16 @@ void UCIInventorySessionView::SetResourceActions(FCIInventoryResourceActions Act
     }
 }
 
+void UCIInventorySessionView::SetPagedSources(TFunction<void(bool)> Resources, FCIInventoryInspectorSource Inspector)
+{
+    RequestResourcePage = MoveTemp(Resources);
+    InspectorSource = MoveTemp(Inspector);
+    if (auto* View = GetInventoryView())
+    {
+        View->GetInventoryShell()->SetPagedSources(RequestResourcePage, InspectorSource);
+    }
+}
+
 void UCIInventorySessionView::SetSlotPickerSource(FCIInventorySlotPickerSource InSource)
 {
     SlotPickerSource = MoveTemp(InSource);
@@ -153,6 +163,7 @@ void UCIInventorySessionView::Refresh()
     {
         Shell->SetCloseAction(CloseAction);
         Shell->SetSlotPickerSource(SlotPickerSource);
+        Shell->SetPagedSources(RequestResourcePage, InspectorSource);
         Shell->SetResourceActions(ResourceActions);
         if (CreateSavedSet)
         {

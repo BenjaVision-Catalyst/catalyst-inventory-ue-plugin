@@ -20,12 +20,15 @@ def main():
                         help='Directory containing the matching server credentials and sign-in.json.')
     parser.add_argument('--inventory-snapshot', type=Path,
                         help='Resume a local snapshot with --serve, or browse a read-only copy with --play-in-editor.')
+    parser.add_argument('--paged-inventory', action='store_true', help='Qualify FirstPlanet with 100 weapons and 150 resource stacks.')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--play-in-editor', action='store_true',
                       help='Exercise FirstPlanet’s Inventory panel in ThatGame Play-in-Editor.')
     mode.add_argument('--serve', action='store_true',
                       help='Keep a local development Runtime available for manual editor testing.')
     args = parser.parse_args()
+    if args.paged_inventory and (not args.play_in_editor or args.inventory_snapshot):
+        parser.error('Use --paged-inventory with --play-in-editor and the disposable seeded inventory.')
     if (args.play_in_editor or args.serve) and not args.saved_gateway_settings:
         parser.error('ThatGame and manual serving require the saved local Gateway profile.')
     if args.inventory_snapshot and (not (args.serve or args.play_in_editor) or not args.inventory_snapshot.is_file()):
@@ -107,6 +110,8 @@ def main():
     seed += '}'
     if args.play_in_editor:
         seed += ' , CGEditorEquipGatewayFixture weaponRows , { CGEditorEquipGatewayFixture modRow }'
+    if args.paged_inventory:
+        seed = 'CGEditorEquipGatewayFixture pagedRows'
     seed_command = '' if args.inventory_snapshot else f"inventory replaceReadRows: ({seed}) forOwner: 'editor-ada'."
     application = ('CGEditorEquipLatencyFixture' if args.play_in_editor and not browse_snapshot
                    else 'CGEditorEquipGatewayFixture')
@@ -194,14 +199,14 @@ Smalltalk globals at: {quote(name)} asSymbol put: run. run snapshot''')
             return
         connect.write(fixture, dict(
             address=address, certificate=str(client_certificate), key=str(client_key), trust=str(trust),
-            browseSavedInventory=browse_snapshot,
+            browseSavedInventory=browse_snapshot, pagedInventory=args.paged_inventory,
             **(dict(gatewayName=gateway_name, existingProofFile=str(proof_file)) if saved else {})))
         executable = args.engine.resolve() / 'Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor'
         report = output / 'report'
         report.mkdir()
         test_name = 'ThatGame.Inventory.ActiveGateway' if args.play_in_editor else 'Catalyst.Gear.Editor.Equip'
         fixture_argument = 'TGCInventoryGatewayFixture' if args.play_in_editor else 'CGEquipFixture'
-        rendering = [] if args.play_in_editor else ['-nullrhi']
+        rendering = (['-TGCLegacyInventory'] if args.play_in_editor and not args.paged_inventory else []) if args.play_in_editor else ['-nullrhi']
         command = [str(executable), str(args.project.resolve()), '-unattended', '-nop4', *rendering, '-nosound',
                    '-nosplash', '-stdout', '-FullStdOutLogOutput', '-TestExit=Automation Test Queue Empty',
                    f'-ExecCmds=Automation RunTests {test_name}',
@@ -230,9 +235,12 @@ run snapshot''')
     if browse_snapshot:
         if snapshot.read_bytes() != snapshot_before or args.inventory_snapshot.read_bytes() != snapshot_before:
             raise RuntimeError('Browsing Inventory changed the saved snapshot.')
+    elif args.paged_inventory:
+        if ['paged-weapon-090', 'MeleeWeapon'] not in evidence['loadedWeapons']:
+            raise RuntimeError('The paged equip did not survive snapshot reload.')
     elif (evidence['loadedItem'], evidence['loadedSlot']) != ('pointman-owned-1', 'Chest'):
         raise RuntimeError(f'Snapshot reload did not show the committed Pointman equip: {evidence}')
-    if args.play_in_editor and not browse_snapshot:
+    if args.play_in_editor and not (browse_snapshot or args.paged_inventory):
         if sorted(evidence['loadedWeapons']) != [['primary-owned-1', 'MeleeWeapon'], ['sidearm-owned-1', 'RangedWeapon']]:
             raise RuntimeError('The committed primary weapon and sidearm were missing after snapshot reload.')
         if evidence['savedGearSets']:

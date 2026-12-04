@@ -37,7 +37,7 @@ const char* EmptyWeaponLabel(const std::string& Slot)
 }
 
 bool CGEditorLoadoutProjection::ApplyEquip(const std::shared_ptr<magritte::Graph>& Graph, const std::string& UserId,
-    const FString& Slot, const FString& Item)
+    const FString& Slot, const FString& Item, const std::string& CachedChoice)
 {
     const auto User = FCFMagritteBinding::Find(Graph, UserId);
     const auto Profile = User ? User->Follow("profile") : TOptional<FCFMagritteBinding>();
@@ -66,7 +66,8 @@ bool CGEditorLoadoutProjection::ApplyEquip(const std::shared_ptr<magritte::Graph
     {
         return TextField(Card, "itemIdentifier") == ItemId;
     });
-    if (!Choice)
+    const auto ChoiceId = Choice ? Choice->ObjectId() : CachedChoice;
+    if (ChoiceId.empty() || !Graph->objects.contains(ChoiceId))
     {
         return false;
     }
@@ -80,7 +81,7 @@ bool CGEditorLoadoutProjection::ApplyEquip(const std::shared_ptr<magritte::Graph
     }
     const auto Choices = Compatibility->second;
     const auto WeaponCount = bWeapon ? Count->second : magritte::Value();
-    Destination = Graph->objects.at(Choice->ObjectId()).values;
+    Destination = Graph->objects.at(ChoiceId).values;
     Destination["equipmentSlotIdentifier"] = magritte::Value(SlotId);
     Destination["compatibleEquipment"] = Choices;
 

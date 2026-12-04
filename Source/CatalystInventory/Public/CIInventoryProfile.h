@@ -8,6 +8,12 @@ class UCCSubsystem;
 namespace CIInventoryProfile
 {
 inline constexpr uint16 CurrentUserOperation = 103;
+inline constexpr uint16 OpenInventoryOperation = 112;
+inline constexpr uint16 InventoryPageOperation = 113;
+inline constexpr uint16 InspectorOperation = 114;
+
+CATALYSTINVENTORY_API TOptional<FCFMagritteBinding> DecodePageReply(TConstArrayView<uint8> Body,
+    std::shared_ptr<const magritte::Graph>& OutGraph);
 /** Decode a local inventory preview for the supplied profile identity. */
 CATALYSTINVENTORY_API TOptional<FCFMagritteBinding> DecodeUser(const FString& Json, const FString& UserId,
     std::shared_ptr<const magritte::Graph>* OutGraph = nullptr);

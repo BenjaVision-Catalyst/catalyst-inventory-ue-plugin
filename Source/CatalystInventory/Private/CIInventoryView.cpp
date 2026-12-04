@@ -60,7 +60,7 @@ TArray<FGridGroup> ReadGridGroups(const FCFMagritteBinding& Binding)
         {
             Current = &Groups.Emplace_GetRef(FGridGroup{Name, {}, {}});
         }
-        auto Items = Binding.Related(Field->id, 32);
+        auto Items = Binding.Related(Field->id, MAX_int32);
         for (int32 Index = 0; Index < Items.Num(); ++Index)
         {
             Current->Fields.Add(Field->id);
@@ -167,8 +167,30 @@ struct FTileUpdate
     bool bChanged;
 };
 
+struct FResourceAppend
+{
+    FString Heading;
+    FName Group;
+    FCFMagritteBinding Binding;
+};
+
+UCIResourceTile* MakeResourceTile(UCFSpanGrid& Grid, const FCFMagritteBinding& Item, FName Group,
+    UCIInventoryTileTheme* Theme, const TMap<FString, TObjectPtr<UTexture>>& Icons)
+{
+    auto* Tile = NewObject<UCIResourceTile>(&Grid);
+    Tile->Theme = Theme;
+    Tile->BindItem(Item);
+    Tile->Icon = Icons.FindRef(Tile->GetArtDefinitionIdentifier()).Get();
+    if (Tile->FallbackIconIdentifier == TEXT("Resources"))
+    {
+        Tile->FallbackIconIdentifier = Group;
+    }
+    Tile->CategoryIcon = Icons.FindRef(TEXT("resource-category:") + Tile->FallbackIconIdentifier.ToString().ToLower());
+    return Tile;
+}
+
 bool CollectGridUpdates(UCFSpanGrid& Grid, const FCFMagritteBinding& Before, const FCFMagritteBinding& After,
-    TArray<FTileUpdate>& Updates)
+    TArray<FTileUpdate>& Updates, TArray<FResourceAppend>* Appends)
 {
     TArray<UCIInventoryTile*> Tiles;
     for (auto* Child : Grid.GetAllChildren())
@@ -193,15 +215,17 @@ bool CollectGridUpdates(UCFSpanGrid& Grid, const FCFMagritteBinding& Before, con
     }
 
     int32 TileIndex = 0;
+    bool bAppending = false;
     for (int32 GroupIndex = 0; GroupIndex < OldGroups.Num(); ++GroupIndex)
     {
         const auto& Old = OldGroups[GroupIndex];
         const auto& New = NewGroups[GroupIndex];
-        if (Old.Label != New.Label || Old.Fields != New.Fields)
+        if (Old.Label != New.Label || (!Appends && Old.Fields != New.Fields)
+            || Old.Items.Num() > New.Items.Num() || (bAppending && !Old.Items.IsEmpty()))
         {
             return false;
         }
-        for (int32 ItemIndex = 0; ItemIndex < New.Items.Num(); ++ItemIndex)
+        for (int32 ItemIndex = 0; ItemIndex < Old.Items.Num(); ++ItemIndex)
         {
             if (!Tiles.IsValidIndex(TileIndex))
             {
@@ -209,11 +233,21 @@ bool CollectGridUpdates(UCFSpanGrid& Grid, const FCFMagritteBinding& Before, con
             }
             auto* Tile = Tiles[TileIndex++];
             const auto& Item = New.Items[ItemIndex];
-            if (Tile->IsA<UCIEquipmentTile>() && UsesWeaponSpan(Old.Items[ItemIndex]) != UsesWeaponSpan(Item))
+            if ((Appends && Old.Items[ItemIndex].ObjectId() != Item.ObjectId())
+                || (Tile->IsA<UCIEquipmentTile>() && UsesWeaponSpan(Old.Items[ItemIndex]) != UsesWeaponSpan(Item)))
             {
                 return false;
             }
             Updates.Add({Tile, Item, !SameItemContent(Old.Items[ItemIndex], Item)});
+        }
+        if (Appends)
+        {
+            for (int32 Index = Old.Items.Num(); Index < New.Items.Num(); ++Index)
+            {
+                bAppending = true;
+                Appends->Add({Index == 0 ? UTF8_TO_TCHAR(New.Label.c_str()) : TEXT(""),
+                    FName(UTF8_TO_TCHAR(New.Fields[Index].c_str())), New.Items[Index]});
+            }
         }
     }
     return TileIndex == Tiles.Num();
@@ -287,21 +321,17 @@ private:
             for (int32 Index = 0; Index < Group.Items.Num(); ++Index)
             {
                 const auto& Item = Group.Items[Index];
-                UCIInventoryTile* Tile = bResources
-                    ? static_cast<UCIInventoryTile*>(NewObject<UCIResourceTile>(Grid))
-                    : (bApparel ? static_cast<UCIInventoryTile*>(NewObject<UCIInventoryTile>(Grid))
-                                : static_cast<UCIInventoryTile*>(NewObject<UCIEquipmentTile>(Grid)));
-                Tile->Theme = SurfaceTheme;
-                Tile->BindItem(Item);
-                Tile->Icon = Icons.FindRef(Tile->GetArtDefinitionIdentifier()).Get();
-                if (auto* Resource = Cast<UCIResourceTile>(Tile))
+                UCIInventoryTile* Tile;
+                if (bResources)
                 {
-                    if (Resource->FallbackIconIdentifier == TEXT("Resources"))
-                    {
-                        Resource->FallbackIconIdentifier = FName(UTF8_TO_TCHAR(Group.Fields[Index].c_str()));
-                    }
-                    const FString CategoryKey = Resource->FallbackIconIdentifier.ToString().ToLower();
-                    Resource->CategoryIcon = Icons.FindRef(TEXT("resource-category:") + CategoryKey);
+                    Tile = MakeResourceTile(*Grid, Item, FName(UTF8_TO_TCHAR(Group.Fields[Index].c_str())), SurfaceTheme, Icons);
+                }
+                else
+                {
+                    Tile = bApparel ? NewObject<UCIInventoryTile>(Grid) : NewObject<UCIEquipmentTile>(Grid);
+                    Tile->Theme = SurfaceTheme;
+                    Tile->BindItem(Item);
+                    Tile->Icon = Icons.FindRef(Tile->GetArtDefinitionIdentifier()).Get();
                 }
                 const auto* Equipment = Cast<UCIEquipmentTile>(Tile);
                 const bool bToolsWeapons = Equipment && (Equipment->PresentationKind == TEXT("weapon")
@@ -348,6 +378,8 @@ bool UCIInventoryView::UpdateMountedInventory(const FCFMagritteBinding& Binding)
     }
 
     TArray<FTileUpdate> Updates;
+    TArray<FResourceAppend> ResourceAppends;
+    UCFSpanGrid* ResourceGrid = nullptr;
     for (int32 Index = 0; Index < Descriptions.Num(); ++Index)
     {
         if (!SameDescription(*SectionDescriptions[Index], *Descriptions[Index]))
@@ -368,7 +400,12 @@ bool UCIInventoryView::UpdateMountedInventory(const FCFMagritteBinding& Binding)
         }
         if (auto* Grid = Cast<UCFSpanGrid>(Content))
         {
-            if (!CollectGridUpdates(*Grid, *Before, *After, Updates))
+            const bool bResources = Descriptions[Index]->id == "resources";
+            if (bResources)
+            {
+                ResourceGrid = Grid;
+            }
+            if (!CollectGridUpdates(*Grid, *Before, *After, Updates, bResources ? &ResourceAppends : nullptr))
             {
                 return false;
             }
@@ -387,6 +424,33 @@ bool UCIInventoryView::UpdateMountedInventory(const FCFMagritteBinding& Binding)
         if (Update.bChanged)
         {
             Update.Tile->Icon = FindItemIcon(Update.Tile->GetArtDefinitionIdentifier());
+        }
+    }
+    if (ResourceGrid && !ResourceAppends.IsEmpty())
+    {
+        const auto Existing = Updates.FindByPredicate([](const FTileUpdate& Update) { return Update.Tile->IsA<UCIResourceTile>(); });
+        auto* Theme = Existing ? Cast<UCIInventoryTileTheme>(Existing->Tile->Theme) : nullptr;
+        if (!Existing && ResourceGrid->GetChildrenCount() == 1)
+        {
+            ResourceGrid->RemoveChildAt(0); // Empty Resources heading.
+        }
+        if (!Theme)
+        {
+            const auto* GridTheme = TileTheme ? TileTheme.Get() : GetDefault<UCIInventoryTileTheme>();
+            Theme = GridTheme->CreateProjectedSurfaceTheme(ResourceGrid);
+        }
+        for (const auto& Row : ResourceAppends)
+        {
+            if (!Row.Heading.IsEmpty())
+            {
+                ResourceGrid->AddHeading(FText::FromString(Row.Heading));
+            }
+            auto* Tile = MakeResourceTile(*ResourceGrid, Row.Binding, Row.Group, Theme, ItemIcons);
+            ResourceGrid->AddItem(*Tile, 1);
+        }
+        if (auto* Shell = GetInventoryShell())
+        {
+            Shell->RefreshGridNavigation();
         }
     }
     PresentSection(MainPanel->GetActiveWidgetIndex(), nullptr);

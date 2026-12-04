@@ -30,6 +30,7 @@ public:
     /** Keep a live Inventory presentation mounted across compatible profile updates. */
     void EnableInPlaceUpdates() { bUpdateInPlace = true; }
     void SetCloseAction(FSimpleDelegate Action);
+    void SetPagedSources(TFunction<void(bool)> Resources, FCIInventoryInspectorSource Inspector);
     void SetSlotPickerSource(FCIInventorySlotPickerSource Source);
     void SetResourceActions(FCIInventoryResourceActions Actions);
 
@@ -59,5 +60,7 @@ private:
     TFunction<bool(FString, FString)> RenameSavedSet;
     FSimpleDelegate CloseAction;
     FCIInventorySlotPickerSource SlotPickerSource;
+    TFunction<void(bool)> RequestResourcePage;
+    FCIInventoryInspectorSource InspectorSource;
     FCIInventoryResourceActions ResourceActions;
 };

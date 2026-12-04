@@ -18,7 +18,7 @@ constexpr magritte::Limits GatewayGraphLimits{.bytes = MaximumGraphBytes, .items
 constexpr magritte::Limits PreviewGraphLimits{.bytes = MaximumPreviewGraphBytes};
 
 TOptional<FCFMagritteBinding> DecodeUserUtf8(const std::string& Json, const FString* UserId, magritte::Limits Limits,
-    std::shared_ptr<const magritte::Graph>* OutGraph = nullptr)
+    std::shared_ptr<const magritte::Graph>* OutGraph = nullptr, bool bPage = false)
 {
     if (UserId && UserId->IsEmpty())
     {
@@ -27,6 +27,16 @@ TOptional<FCFMagritteBinding> DecodeUserUtf8(const std::string& Json, const FStr
     try
     {
         auto Graph = std::make_shared<magritte::Graph>(magritte::Graph::decode(Json, Limits));
+        if (bPage)
+        {
+            auto Page = Graph->root == "inventoryPage" ? FCFMagritteBinding::Find(Graph, "inventoryPage")
+                                                         : TOptional<FCFMagritteBinding>();
+            if (Page && OutGraph)
+            {
+                *OutGraph = MoveTemp(Graph);
+            }
+            return Page;
+        }
         if (Graph->root != "user")
         {
             return {};
@@ -86,7 +96,7 @@ TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeUser(const FString& Json
 namespace
 {
 TOptional<FCFMagritteBinding> DecodeProfileReply(TConstArrayView<uint8> Body, const FString* UserId,
-    std::shared_ptr<const magritte::Graph>* OutGraph = nullptr)
+    std::shared_ptr<const magritte::Graph>* OutGraph = nullptr, bool bPage = false)
 {
     if (Body.IsEmpty() || Body.Num() > MaximumReplyBytes)
     {
@@ -95,7 +105,7 @@ TOptional<FCFMagritteBinding> DecodeProfileReply(TConstArrayView<uint8> Body, co
 
     if (Body.Num() < 4 || FMemory::Memcmp(Body.GetData(), "ZLIB", 4) != 0)
     {
-        return DecodeUserUtf8(std::string(reinterpret_cast<const char*>(Body.GetData()), Body.Num()), UserId, GatewayGraphLimits, OutGraph);
+        return DecodeUserUtf8(std::string(reinterpret_cast<const char*>(Body.GetData()), Body.Num()), UserId, GatewayGraphLimits, OutGraph, bPage);
     }
     if (Body.Num() <= ZlibHeaderBytes)
     {
@@ -115,7 +125,7 @@ TOptional<FCFMagritteBinding> DecodeProfileReply(TConstArrayView<uint8> Body, co
     {
         return {};
     }
-    return DecodeUserUtf8(Json, UserId, GatewayGraphLimits, OutGraph);
+    return DecodeUserUtf8(Json, UserId, GatewayGraphLimits, OutGraph, bPage);
 }
 
 }
@@ -124,6 +134,12 @@ TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeReply(TConstArrayView<ui
     std::shared_ptr<const magritte::Graph>* OutGraph)
 {
     return DecodeProfileReply(Body, &UserId, OutGraph);
+}
+
+TOptional<FCFMagritteBinding> CIInventoryProfile::DecodePageReply(TConstArrayView<uint8> Body,
+    std::shared_ptr<const magritte::Graph>& OutGraph)
+{
+    return DecodeProfileReply(Body, nullptr, &OutGraph, true);
 }
 
 TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeCurrentUserReply(TConstArrayView<uint8> Body)

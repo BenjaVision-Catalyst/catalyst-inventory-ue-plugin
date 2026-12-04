@@ -44,3 +44,8 @@ items and saved sets. FirstPlanet qualification uses a separate snapshot.
 Use `--play-in-editor --inventory-snapshot <path>` to open Inventory against a
 copy of a saved loadout. This checks the full profile in FirstPlanet and
 verifies that browsing preserves the snapshot.
+
+Use `--play-in-editor --paged-inventory` to exercise demand-loaded Gear
+choices and Resources in FirstPlanet. The disposable fixture includes 100
+weapons and 150 stacks. It tests late items, inspectors, cached reopen,
+and optimistic equip through the original controls.
