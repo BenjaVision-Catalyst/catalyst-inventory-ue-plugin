@@ -457,6 +457,14 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
         Section->children[0] = Minor;
         Modifiers.description = Section;
 
+        const auto PackSockets = Equipped[1].Related("modSlots", 2);
+        if (!TestEqual(TEXT("The pack fixture has two sockets"), PackSockets.Num(), 2))
+        {
+            return false;
+        }
+        MarkerGraph->objects.at(PackSockets[0].ObjectId()).values["equippedModIdentifier"] =
+            magritte::Value("fixture-mod");
+
         const auto FindTag = [](const auto& Find, const TSharedRef<SWidget>& Widget, FName Tag) -> TSharedPtr<SWidget> {
             if (Widget->GetTag() == Tag)
             {
@@ -475,24 +483,61 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
         for (const char* Kind : {"gear", "weapon"})
         {
             TStrongObjectPtr<UCIEquipmentTile> Tile(NewObject<UCIEquipmentTile>());
+            auto* Theme = NewObject<UCIEquipmentTileTheme>(Tile.Get());
+            Theme->FilledMod = FLinearColor::Green;
+            Theme->EmptyMod = FLinearColor::Red;
+            Tile->Theme = Theme;
             auto TileGraph = std::make_shared<magritte::Graph>(*MarkerGraph);
             TileGraph->objects.at(PackId).values["presentationKind"] = magritte::Value(Kind);
             Tile->BindItem(FCFMagritteBinding::Find(TileGraph, PackId).GetValue());
             const auto Surface = Tile->TakeWidget();
             const FVector2D Size(240.f, 110.f);
             auto* Renderer = new FWidgetRenderer(false);
-            Renderer->DrawWidget(Surface, Size);
+            auto* Target = Renderer->DrawWidget(Surface, Size);
             const auto Mods = FindTag(FindTag, Surface, TEXT("EquipmentTileLeftMarkers"));
             const auto Attributes = FindTag(FindTag, Surface, TEXT("EquipmentTileRightAttributes"));
             if (TestTrue(TEXT("The equipment tile has separate mod and attribute groups"), Mods && Attributes))
             {
-                TestEqual(TEXT("The left group contains only the two mod slots"), Mods->GetChildren()->Num(), 2);
+                if (TestEqual(TEXT("The left group contains only the two mod slots"), Mods->GetChildren()->Num(), 2))
+                {
+                    TArray<FColor> Pixels;
+                    const int32 Width = int32(Size.X);
+                    if (TestTrue(TEXT("Draw the mod markers into the render target"),
+                        Target && Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels)
+                        && Pixels.Num() == Width * int32(Size.Y)))
+                    {
+                        const auto SampleSocket = [&](int32 Index, int32 OffsetX, int32 OffsetY)
+                        {
+                            const auto& Geometry = Mods->GetChildren()->GetChildAt(Index)->GetPaintSpaceGeometry();
+                            const auto Center = Geometry.LocalToAbsolute(Geometry.GetLocalSize() * .5f);
+                            const int32 X = FMath::FloorToInt(Center.X) + OffsetX;
+                            const int32 Y = FMath::FloorToInt(Center.Y) + OffsetY;
+                            return X >= 0 && X < Width && Y >= 0 && Y < int32(Size.Y)
+                                ? Pixels[Y * Width + X] : FColor::Black;
+                        };
+                        const auto Filled = SampleSocket(0, 0, 0);
+                        const auto Empty = SampleSocket(1, 0, 0);
+                        int32 EdgeRed = 0;
+                        for (int32 Offset = 3; Offset <= 6; ++Offset)
+                        {
+                            for (const auto Pixel : {SampleSocket(1, -Offset, 0), SampleSocket(1, Offset, 0),
+                                SampleSocket(1, 0, -Offset), SampleSocket(1, 0, Offset)})
+                            {
+                                EdgeRed = FMath::Max(EdgeRed, Pixel.R - Pixel.G);
+                            }
+                        }
+                        TestTrue(TEXT("An installed mod draws a solid square"), Filled.G > Filled.R + 100);
+                        TestTrue(*FString::Printf(TEXT("An empty socket draws a hollow square (edge %d, centre %s)"),
+                            EdgeRed, *Empty.ToString()), EdgeRed > 50 && Empty.R < Empty.G + 30);
+                    }
+                }
                 if (TestEqual(TEXT("The right group contains only the core and minor attributes"),
                     Attributes->GetChildren()->Num(), 2))
                 {
                     const auto CoreWidth = Attributes->GetChildren()->GetChildAt(0)->GetDesiredSize().X;
                     const auto MinorWidth = Attributes->GetChildren()->GetChildAt(1)->GetDesiredSize().X;
-                    TestTrue(TEXT("The minor circle is smaller than the core circle"), MinorWidth < CoreWidth);
+                    TestEqual(TEXT("The major circle is 13 Slate units wide"), double(CoreWidth), 13.0);
+                    TestEqual(TEXT("The minor circle is 11 Slate units wide"), double(MinorWidth), 11.0);
                 }
                 const auto ModPosition = Mods->GetPaintSpaceGeometry().GetAbsolutePosition();
                 const auto AttributePosition = Attributes->GetPaintSpaceGeometry().GetAbsolutePosition();

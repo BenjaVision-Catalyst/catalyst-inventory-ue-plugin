@@ -2,6 +2,7 @@
 #include "CIInventoryAttributeIcon.h"
 #include "CIInventoryRowData.h"
 
+#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Engine/Texture.h"
 #include "Presentation/CFMagritteBinding.h"
 #include "Styling/CoreStyle.h"
@@ -159,21 +160,22 @@ void UCIEquipmentTile::RefreshMarkers()
 
     LeftMarkers->ClearChildren();
     RightAttributes->ClearChildren();
+    const auto& Style = GetEquipmentTheme();
     for (const auto& Slot : ModSlots)
     {
         const bool bFilled = !Slot.Value.IsEmpty();
-        const auto& Style = GetEquipmentTheme();
+        const FLinearColor Tint = bFilled ? Style.FilledMod : Style.EmptyMod;
+        const auto Square = MakeShared<FSlateRoundedBoxBrush>(
+            bFilled ? Tint : FLinearColor::Transparent, 0.f, Tint, 1.f);
         LeftMarkers->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, Style.MarkerGap, 0)
         [
             SNew(SBox).WidthOverride(Style.GlyphMarkerWidth).HeightOverride(Style.MarkerSize)
             .HAlign(HAlign_Center).VAlign(VAlign_Center)
             .ToolTipText(FText::FromString(bFilled ? Slot.Key + TEXT(": ") + Slot.Value : Slot.Key))
             [
-                SNew(SScaleBox).Stretch(EStretch::ScaleToFitY).StretchDirection(EStretchDirection::DownOnly)
+                SNew(SBox).WidthOverride(Style.GlyphMarkerWidth).HeightOverride(Style.GlyphMarkerWidth)
                 [
-                    SNew(STextBlock).Text(FText::FromString(bFilled ? TEXT("■") : TEXT("□")))
-                    .Font(FCoreStyle::GetDefaultFontStyle("Regular", FMath::RoundToInt(Style.MarkerSize * 1.2f)))
-                    .ColorAndOpacity(bFilled ? Style.FilledMod : Style.EmptyMod)
+                    SNew(SImage).Image_Lambda([Square]() -> const FSlateBrush* { return &*Square; })
                 ]
             ]
         ];
@@ -188,7 +190,8 @@ void UCIEquipmentTile::RefreshMarkers()
 void UCIEquipmentTile::PopulateAttributes(SHorizontalBox& Box, const TArray<FString>& MaximumAttributes,
     const FString& ExcludedAttribute)
 {
-    constexpr float MinorDiameter = 12.f;
+    constexpr float MajorDiameter = 13.f;
+    constexpr float MinorDiameter = 11.f;
     const bool bCompactMinorMarkers = UsesSplitMarkerFooter();
     const auto Populate = [&](const TArray<FString>& Attributes, FStringView Type)
     {
@@ -196,7 +199,9 @@ void UCIEquipmentTile::PopulateAttributes(SHorizontalBox& Box, const TArray<FStr
         {
             if (Id != ExcludedAttribute)
             {
-                const float Size = bCompactMinorMarkers && MinorAttributes.Contains(Id) ? MinorDiameter : 0.f;
+                const float Size = bCompactMinorMarkers
+                    ? (MinorAttributes.Contains(Id) ? MinorDiameter : MajorDiameter)
+                    : 0.f;
                 AddAttributeMarker(Box, Id, Type, MaximumAttributes.Contains(Id), Size);
             }
         }
