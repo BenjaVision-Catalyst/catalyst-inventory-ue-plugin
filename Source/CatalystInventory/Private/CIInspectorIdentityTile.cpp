@@ -8,29 +8,9 @@
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
 
-namespace
+void UCIInspectorIdentityTile::InitializeFrom(const UCIInventoryTile& Source, const TOptional<FCFMagritteBinding>& Details)
 {
-FText IdentityValue(const magritte::Value& Value)
-{
-    if (const auto* Text = std::get_if<std::string>(&Value.data))
-    {
-        return FText::FromString(UTF8_TO_TCHAR(Text->c_str()));
-    }
-    if (const auto* Number = std::get_if<std::int64_t>(&Value.data))
-    {
-        return FText::AsNumber(*Number);
-    }
-    if (const auto* Number = std::get_if<double>(&Value.data))
-    {
-        return FText::AsNumber(*Number);
-    }
-    return FText::GetEmpty();
-}
-}
-
-void UCIInspectorIdentityTile::InitializeFrom(const UCIInventoryTile& Source)
-{
-    if (const auto& Item = Source.GetInspectorItem())
+    if (const auto& Item = Details ? Details : Source.GetInspectorItem())
     {
         BindItem(*Item);
     }
@@ -50,30 +30,28 @@ TSharedRef<SWidget> UCIInspectorIdentityTile::BuildInventoryContent()
     {
         return SNew(STextBlock).Text(Value).Font(Font).ColorAndOpacity(FSlateColor(Style.TextTint)).AutoWrapText(bWrap);
     };
-    auto Identity = SNew(SVerticalBox);
+    auto Identity = SNew(SVerticalBox).Tag(TEXT("InventoryInspectorIdentity"));
     Identity->AddSlot().AutoHeight()[Text(Label, Style.InspectorTitleFont)];
 
-    FText Manufacturer, Category, Armour, ConsumableIcon;
+    FText Manufacturer, Detail, ConsumableIcon;
     if (const auto& Item = GetInspectorItem())
     {
-        for (const auto& Field : Item->Describe().orderedChildren())
+        Manufacturer = CIInventoryRowData::Read(*Item, "inspectorManufacturer");
+        ConsumableIcon = CIInventoryRowData::Read(*Item, "inspectorConsumableIcon");
+        const auto EmptySlot = CIInventoryRowData::ReadValue(*Item, "isEmptySlot");
+        const auto* IsEmpty = std::get_if<bool>(&EmptySlot.data);
+        const bool bGear = CIInventoryRowData::Read(*Item, "presentationKind").ToString() == TEXT("gear");
+        if (bGear && !(IsEmpty && *IsEmpty))
         {
-            if (Field->id == "inspectorManufacturer")
+            const auto Armour = CIInventoryRowData::FormatArmour(CIInventoryRowData::ReadValue(*Item, "inspectorArmour"));
+            if (!Armour.IsEmpty())
             {
-                Manufacturer = IdentityValue(Item->Read(*Field));
+                Detail = FText::Format(NSLOCTEXT("Inventory", "InspectorArmor", "{0} Armor"), Armour);
             }
-            else if (Field->id == "inspectorCategory")
-            {
-                Category = IdentityValue(Item->Read(*Field));
-            }
-            else if (Field->id == "inspectorArmour")
-            {
-                Armour = CIInventoryRowData::FormatArmour(Item->Read(*Field));
-            }
-            else if (Field->id == "inspectorConsumableIcon")
-            {
-                ConsumableIcon = IdentityValue(Item->Read(*Field));
-            }
+        }
+        else
+        {
+            Detail = CIInventoryRowData::Read(*Item, "inspectorCategory");
         }
     }
     if (!Manufacturer.IsEmpty())
@@ -84,11 +62,6 @@ TSharedRef<SWidget> UCIInspectorIdentityTile::BuildInventoryContent()
             .ColorAndOpacity(FSlateColor(Style.GroupLabelTint)).AutoWrapText(true)
         ];
     }
-    if (!Armour.IsEmpty())
-    {
-        const FText ArmourLine = FText::Format(NSLOCTEXT("Inventory", "InspectorArmour", "{0} Armour"), Armour);
-        Identity->AddSlot().AutoHeight()[Text(ArmourLine, Style.GroupLabelFont)];
-    }
     if (bShowCount)
     {
         Identity->AddSlot().AutoHeight()
@@ -98,12 +71,12 @@ TSharedRef<SWidget> UCIInspectorIdentityTile::BuildInventoryContent()
     const FString IconId = ConsumableIcon.ToString();
     const bool bFuel = IconId == TEXT("fuel");
     const bool bHasConsumableIcon = bFuel || IconId == TEXT("cartridge");
-    if (!Category.IsEmpty() || bHasConsumableIcon)
+    if (!Detail.IsEmpty() || bHasConsumableIcon)
     {
         auto TypeLine = SNew(SHorizontalBox);
-        if (!Category.IsEmpty())
+        if (!Detail.IsEmpty())
         {
-            TypeLine->AddSlot().AutoWidth().VAlign(VAlign_Center)[Text(Category, Style.LabelFont, false)];
+            TypeLine->AddSlot().AutoWidth().VAlign(VAlign_Center)[Text(Detail, Style.LabelFont, false)];
         }
         if (bHasConsumableIcon)
         {

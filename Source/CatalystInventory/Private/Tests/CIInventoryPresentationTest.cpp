@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Blueprint/WidgetTree.h"
 #include "CIEquipmentTile.h"
+#include "CIInspectorIdentityTile.h"
 #include "CIInventoryModel.h"
 #include "../CIInventorySavedSetRows.h"
 #include "CIInventoryShell.h"
@@ -26,6 +27,44 @@
 #include "Widgets/Text/STextBlock.h"
 
 #include <algorithm>
+
+namespace
+{
+TSharedPtr<SWidget> FindTag(const TSharedRef<SWidget>& Widget, FName Tag)
+{
+    if (Widget->GetTag() == Tag)
+    {
+        return Widget;
+    }
+    auto* Children = Widget->GetChildren();
+    for (int32 Index = 0; Index < Children->Num(); ++Index)
+    {
+        if (auto Match = FindTag(Children->GetChildAt(Index), Tag))
+        {
+            return Match;
+        }
+    }
+    return nullptr;
+}
+
+bool ContainsText(const TSharedRef<SWidget>& Widget, const FString& Text)
+{
+    if (Widget->GetType() == TEXT("STextBlock")
+        && StaticCastSharedRef<STextBlock>(Widget)->GetText().ToString() == Text)
+    {
+        return true;
+    }
+    auto* Children = Widget->GetChildren();
+    for (int32 Index = 0; Index < Children->Num(); ++Index)
+    {
+        if (ContainsText(Children->GetChildAt(Index), Text))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCIInventoryPresentationTest,
     "Catalyst.Inventory.MagrittePresentation",
@@ -445,6 +484,34 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
         // Give the legacy catalog fixture the same marker IDs supplied by the live Gateway.
         auto MarkerGraph = std::make_shared<magritte::Graph>(*ProfileGraph);
         const auto& PackId = Equipped[1].ObjectId();
+        auto IdentityGraph = std::make_shared<magritte::Graph>(*ProfileGraph);
+        auto& Pack = IdentityGraph->objects.at(PackId);
+        auto Description = std::make_shared<magritte::Description>(*Pack.description);
+        auto Category = std::make_shared<magritte::Description>();
+        Category->id = "inspectorCategory";
+        Description->children.push_back(Category);
+        Pack.description = Description;
+        Pack.values[Category->id] = magritte::Value("Backpack");
+        Pack.values["inspectorArmour"] = magritte::Value(std::int64_t(150000));
+        auto SummaryGraph = std::make_shared<magritte::Graph>(*IdentityGraph);
+        SummaryGraph->objects.at(PackId).values.erase("inspectorArmour");
+        TStrongObjectPtr<UCIEquipmentTile> SummaryTile(NewObject<UCIEquipmentTile>());
+        SummaryTile->BindItem(FCFMagritteBinding::Find(SummaryGraph, PackId).GetValue());
+
+        TStrongObjectPtr<UCIInspectorIdentityTile> IdentityTile(NewObject<UCIInspectorIdentityTile>());
+        IdentityTile->InitializeFrom(*SummaryTile, FCFMagritteBinding::Find(IdentityGraph, PackId));
+        const auto Identity = FindTag(IdentityTile->TakeWidget(), TEXT("InventoryInspectorIdentity"));
+        if (TestTrue(TEXT("The gear inspector builds an identity card"), Identity.IsValid())
+            && TestEqual(TEXT("Gear identity has a name, manufacturer and armor"), Identity->GetChildren()->Num(), 3))
+        {
+            auto* Lines = Identity->GetChildren();
+            const auto Title = StaticCastSharedRef<STextBlock>(Lines->GetChildAt(0));
+            TestEqual(TEXT("The identity title uses the smaller font"), Title->GetFont().Size, 20.f);
+            TestTrue(TEXT("The name is taken from the selected item"), Title->GetText().EqualTo(SummaryTile->GetItemLabel()));
+            TestTrue(TEXT("The third line shows the paged armor value"), ContainsText(Lines->GetChildAt(2), TEXT("150K Armor")));
+            TestFalse(TEXT("The gear identity omits the item type"), ContainsText(Identity.ToSharedRef(), TEXT("Backpack")));
+        }
+
         MarkerGraph->objects.at(PackId).values["defensiveAttributes"] = magritte::Value(
             magritte::Value::Array{magritte::Value("armour"), magritte::Value("hazardProtection")});
         const auto ModifierSection = CIInventoryRowData::Card(Equipped[1], "modifiers");
@@ -469,21 +536,6 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
         MarkerGraph->objects.at(PackSockets[0].ObjectId()).values["equippedModIdentifier"] =
             magritte::Value("fixture-mod");
 
-        const auto FindTag = [](const auto& Find, const TSharedRef<SWidget>& Widget, FName Tag) -> TSharedPtr<SWidget> {
-            if (Widget->GetTag() == Tag)
-            {
-                return Widget;
-            }
-            auto* Children = Widget->GetChildren();
-            for (int32 Index = 0; Index < Children->Num(); ++Index)
-            {
-                if (auto Match = Find(Find, Children->GetChildAt(Index), Tag))
-                {
-                    return Match;
-                }
-            }
-            return nullptr;
-        };
         const auto MarkerCenter = [](const SWidget& Widget)
         {
             const auto& Geometry = Widget.GetPaintSpaceGeometry();
@@ -515,9 +567,9 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
             const FVector2D Size(240.f, 110.f);
             auto* Renderer = new FWidgetRenderer(false);
             auto* Target = Renderer->DrawWidget(Surface, Size);
-            const auto Mods = FindTag(FindTag, Surface, TEXT("EquipmentTileLeftMarkers"));
-            const auto Attributes = FindTag(FindTag, Surface, TEXT("EquipmentTileRightAttributes"));
-            const auto Count = FindTag(FindTag, Surface, TEXT("InventoryTileTypeCount"));
+            const auto Mods = FindTag(Surface, TEXT("EquipmentTileLeftMarkers"));
+            const auto Attributes = FindTag(Surface, TEXT("EquipmentTileRightAttributes"));
+            const auto Count = FindTag(Surface, TEXT("InventoryTileTypeCount"));
             if (TestTrue(TEXT("The equipment tile has an inventory count"), Count.IsValid()))
             {
                 TestEqual(TEXT("The top-left count comes from the slot"),
@@ -573,11 +625,11 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
                 {
                     const auto MajorMarker = Attributes->GetChildren()->GetChildAt(0);
                     const auto MinorMarker = Attributes->GetChildren()->GetChildAt(1);
-                    const auto MajorCircle = FindTag(FindTag, MajorMarker, TEXT("InventoryAttributeCircle"));
-                    const auto MinorCircle = FindTag(FindTag, MinorMarker, TEXT("InventoryAttributeCircle"));
-                    const auto Gradient = FindTag(FindTag, MinorMarker, TEXT("EquipmentMaximumRollGradient"));
+                    const auto MajorCircle = FindTag(MajorMarker, TEXT("InventoryAttributeCircle"));
+                    const auto MinorCircle = FindTag(MinorMarker, TEXT("InventoryAttributeCircle"));
+                    const auto Gradient = FindTag(MinorMarker, TEXT("EquipmentMaximumRollGradient"));
                     TestFalse(TEXT("An ordinary roll has no max-roll gradient"),
-                        FindTag(FindTag, MajorMarker, TEXT("EquipmentMaximumRollGradient")).IsValid());
+                        FindTag(MajorMarker, TEXT("EquipmentMaximumRollGradient")).IsValid());
                     if (TestTrue(TEXT("Both circles and the max-roll gradient render"), MajorCircle && MinorCircle && Gradient))
                     {
                         TestEqual(TEXT("The major circle reads its theme size"),
@@ -839,23 +891,13 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             }
             BeginCleanup(Renderer);
 
-            const auto FindCoreStats = [](const auto& Find, const TSharedRef<SWidget>& Widget) -> TSharedPtr<SWidget> {
-                if (Widget->GetTag() == TEXT("InventoryWeaponCoreStats"))
-                {
-                    return Widget;
-                }
-                auto* Children = Widget->GetChildren();
-                for (int32 Index = 0; Index < Children->Num(); ++Index)
-                {
-                    if (auto Match = Find(Find, Children->GetChildAt(Index)))
-                    {
-                        return Match;
-                    }
-                }
-                return nullptr;
-            };
             const auto Inspector = Shell->GetInspectorWidgetForTest();
-            const auto StatsGrid = Inspector ? FindCoreStats(FindCoreStats, Inspector.ToSharedRef()) : nullptr;
+            const auto StatsGrid = Inspector ? FindTag(Inspector.ToSharedRef(), TEXT("InventoryWeaponCoreStats")) : nullptr;
+            if (TestTrue(TEXT("The weapon inspector has a widget"), Inspector.IsValid()))
+            {
+                TestFalse(TEXT("Core Stats has no visible heading"), ContainsText(Inspector.ToSharedRef(), TEXT("Core Stats")));
+                TestTrue(TEXT("The weapon identity still shows its type"), ContainsText(Inspector.ToSharedRef(), TEXT("Carbine")));
+            }
             if (TestTrue(TEXT("The weapon inspector renders the Core Stats grid"), StatsGrid.IsValid())
                 && TestEqual(TEXT("Core Stats uses two rows"), StatsGrid->GetChildren()->Num(), 2))
             {

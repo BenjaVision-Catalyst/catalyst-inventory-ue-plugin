@@ -4068,7 +4068,7 @@ private:
             InspectorBrush = FSlateRoundedBoxBrush(Theme->Style.Background, 0.f, Theme->Style.Border, Theme->Style.Stroke);
             auto Identity = TStrongObjectPtr<UCIInspectorIdentityTile>(NewObject<UCIInspectorIdentityTile>());
             Identity->Theme = Theme->CreateProjectedSurfaceTheme(Identity.Get());
-            Identity->InitializeFrom(*Tile);
+            Identity->InitializeFrom(*Tile, Details);
             InspectorHeader = Identity->TakeWidget();
             InspectorIdentityTile = MoveTemp(Identity);
 
@@ -4096,8 +4096,13 @@ private:
                         }
                         if (const auto Section = Inspector->Follow(*Field))
                         {
-                            AddInspectorHeading(*Content,
-                                CIInventoryRowData::NormalizeLabel(InspectorValue(Field->property("label"))));
+                            const auto Kind = Field->property("metadata:ciCard");
+                            const auto* Card = std::get_if<std::string>(&Kind.data);
+                            if (!(bWeapon && Card && *Card == "stats"))
+                            {
+                                AddInspectorHeading(*Content,
+                                    CIInventoryRowData::NormalizeLabel(InspectorValue(Field->property("label"))));
+                            }
                             Content->AddSlot().AutoHeight()[BuildInspectorCard(*Field, *Section, bWeapon)];
                             if (const auto Plot = BuildFalloffPlot(*Field))
                             {
