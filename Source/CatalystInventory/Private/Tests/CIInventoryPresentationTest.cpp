@@ -789,6 +789,83 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
         TestEqual(TEXT("Draw three attribute and handling meters, two plot rules, and one curve"),
             Shell->GetInspectorStrokeCountForTest(), 9);
 
+        if (auto* Tile = const_cast<UCIInventoryTile*>(Shell->GetFocusedTileForTest()))
+        {
+            auto* PreviousTheme = Tile->Theme.Get();
+            auto* FrameTheme = NewObject<UCIInventoryTileTheme>(Tile);
+            FrameTheme->Style.Background = FLinearColor::Transparent;
+            FrameTheme->Style.FocusedBackground = FLinearColor::Black;
+            FrameTheme->Style.Border = FLinearColor(0.f, 1.f, 1.f);
+            FrameTheme->Style.Stroke = 3.f;
+            Tile->Theme = FrameTheme;
+            Tile->SetVisualState(1.f, 1.f);
+            FrameTheme->Style.BackdropBlur = 0.f;
+            Widget->Tick(Geometry, .4f, .2f);
+            const FVector2D Size(Geometry.GetLocalSize());
+            const auto Flat = Shell->GetFocusedTileOutlineForTest(Size, false);
+            const auto Lifted = Shell->GetFocusedTileOutlineForTest(Size, true);
+            TArray<FColor> Pixels;
+            auto* Renderer = new FWidgetRenderer(false);
+            if (auto* Target = Renderer->DrawWidget(Widget, Size))
+            {
+                Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels);
+            }
+            BeginCleanup(Renderer);
+            const int32 Width = int32(Size.X);
+            if (TestTrue(TEXT("Capture the projected frame and its original tile bounds"),
+                Flat.Num() == 4 && Lifted.Num() == 4 && Pixels.Num() == Width * int32(Size.Y)))
+            {
+                const auto NearLiftedBorder = [&](const FVector2D& Point)
+                {
+                    for (int32 Side = 0; Side < 4; ++Side)
+                    {
+                        const auto Nearest = FMath::ClosestPointOnSegment2D(Point, Lifted[Side], Lifted[(Side + 1) % 4]);
+                        if (FVector2D::DistSquared(Nearest, Point) <= 16.0)
+                        {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                int32 LiftedBorderPixels = 0;
+                int32 LeftBehindPixels = 0;
+                for (int32 Y = 0; Y < int32(Size.Y); ++Y)
+                {
+                    for (int32 X = 0; X < Width; ++X)
+                    {
+                        const auto Color = Pixels[Y * Width + X];
+                        if (Color.G <= Color.R + 8 || Color.B <= Color.R + 8)
+                        {
+                            continue;
+                        }
+                        const FVector2D Point(X + .5, Y + .5);
+                        if (NearLiftedBorder(Point))
+                        {
+                            ++LiftedBorderPixels;
+                            continue;
+                        }
+                        for (int32 Side = 0; Side < 4; ++Side)
+                        {
+                            const auto Nearest = FMath::ClosestPointOnSegment2D(Point, Flat[Side], Flat[(Side + 1) % 4]);
+                            if (FVector2D::DistSquared(Nearest, Point) <= 4.0)
+                            {
+                                ++LeftBehindPixels;
+                                break;
+                            }
+                        }
+                    }
+                }
+                TestTrue(TEXT("The selected tile carries its visible frame"), LiftedBorderPixels > 30);
+                TestEqual(TEXT("The flat grid leaves no frame pixels behind"), LeftBehindPixels, 0);
+            }
+            Tile->Theme = PreviousTheme;
+            Tile->SetVisualState(1.f, 1.f);
+        }
+        else
+        {
+            AddError(TEXT("The weapon grid did not provide a focused tile for the border check."));
+        }
+
         FString EquippedIdentifier;
         Shell->SetSlotPickerSource([&](const FCFMagritteBinding&)
         {

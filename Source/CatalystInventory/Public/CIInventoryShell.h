@@ -93,6 +93,7 @@ public:
     const class UCIInventoryTile* GetFocusedTileForTest() const;
     FText GetInspectorLabelForTest() const;
     double GetGridTileLiftForTest(FIntPoint Cell) const;
+    TArray<FVector2D> GetFocusedTileOutlineForTest(FVector2D Size, bool bLifted) const;
     int32 GetResourceReflowTileCountForTest() const;
     FVector GetInspectorScrollStateForTest(FVector2D ViewSize) const;
     int32 GetInspectorStrokeCountForTest() const;

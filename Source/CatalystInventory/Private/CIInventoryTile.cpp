@@ -212,6 +212,28 @@ float UCIInventoryTile::GetVisibleTierBandWidth() const
     return bShowTier && !bShowCount ? FMath::Max(0.f, GetInventoryTheme().GetTierStyle().BandWidth) : 0.f;
 }
 
+TSharedRef<SWidget> UCIInventoryTile::RebuildWidget()
+{
+    const auto Frame = Super::RebuildWidget();
+    TileFrame = Frame;
+    return SNew(SBox)[Frame];
+}
+
+void UCIInventoryTile::ReleaseSlateResources(bool bReleaseChildren)
+{
+    TileFrame.Reset();
+    Super::ReleaseSlateResources(bReleaseChildren);
+}
+
+void UCIInventoryTile::SetGridPaintSuppressed(bool bSuppressed)
+{
+    if (const auto Frame = TileFrame.Pin())
+    {
+        // Hidden keeps the frame's desired size while suppressing all its paint.
+        Frame->SetVisibility(bSuppressed ? EVisibility::Hidden : EVisibility::Visible);
+    }
+}
+
 TSharedRef<SWidget> UCIInventoryTile::BuildTileContent()
 {
     return SNew(SBox)

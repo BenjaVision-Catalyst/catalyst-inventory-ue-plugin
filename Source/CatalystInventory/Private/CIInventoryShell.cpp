@@ -55,6 +55,7 @@ namespace
 constexpr float ProjectionRasterScale = 2.f;
 constexpr int32 MainRightGuardPixels = 4;
 constexpr int32 MainBottomGuardPixels = 2;
+constexpr float TileSurfacePaddingPixels = 2.f;
 constexpr int32 ProjectionStrips = 32;
 constexpr float FooterHeight = 56.f;
 constexpr float ActionPromptGap = 36.f;
@@ -118,6 +119,56 @@ struct FInventoryTileLift
     double Depth;
     FIntPoint Cell;
     bool bClipToGrid = false;
+    TWeakObjectPtr<UTextureRenderTarget2D> Surface;
+    FVector2D SurfaceOrigin = FVector2D::ZeroVector;
+    FVector2D SurfaceExtent = FVector2D::ZeroVector;
+};
+
+struct FFocusedTileSurface
+{
+    TWeakObjectPtr<UCIInventoryTile> Tile;
+    TWeakPtr<SWidget> Widget;
+    TWeakObjectPtr<UCFTileTheme> Theme;
+    TStrongObjectPtr<UTextureRenderTarget2D> Texture;
+    FVector2D ContentPixels = FVector2D::ZeroVector;
+    uint32 Revision = 0;
+    float Focus = -1.f;
+    float PaintScale = 0.f;
+    float Opacity = 1.f;
+    bool bUsed = false;
+};
+
+// Paint the existing tile without changing its parent in the grid.
+class SCIInventoryTileCapture final : public SLeafWidget
+{
+public:
+    SLATE_BEGIN_ARGS(SCIInventoryTileCapture) {}
+        SLATE_ARGUMENT(TSharedPtr<SWidget>, Tile)
+        SLATE_ARGUMENT(FVector2D, TileSize)
+        SLATE_ARGUMENT(float, Padding)
+    SLATE_END_ARGS()
+
+    void Construct(const FArguments& Args)
+    {
+        Tile = Args._Tile;
+        TileSize = Args._TileSize;
+        Padding = Args._Padding;
+        SetCanTick(false);
+    }
+
+    FVector2D ComputeDesiredSize(float) const override { return TileSize + FVector2D(2.f * Padding); }
+
+    int32 OnPaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Culling,
+        FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const override
+    {
+        const auto TileGeometry = Geometry.MakeChild(TileSize, FSlateLayoutTransform(FVector2D(Padding)));
+        return Tile->Paint(Args, TileGeometry, Culling, Elements, Layer, Style, bEnabled);
+    }
+
+private:
+    TSharedPtr<SWidget> Tile;
+    FVector2D TileSize;
+    float Padding = 0.f;
 };
 
 struct FInspectorStroke
@@ -863,6 +914,22 @@ public:
     {
         const auto* Tile = LiftedTiles.FindByPredicate([Cell](const auto& Entry) { return Entry.Cell == Cell; });
         return Tile ? Tile->Depth : 0.0;
+    }
+
+    TArray<FVector2D> GetFocusedTileOutline(FVector2D Size, bool bLifted) const
+    {
+        const auto* Tile = LiftedTiles.FindByPredicate([this](const auto& Entry) { return Entry.Cell == GridFocus; });
+        if (!Tile)
+        {
+            return {};
+        }
+
+        const auto Layout = GetLayout(Size);
+        const FVector2D Origin = bLifted ? Tile->Origin : Layout.MainOrigin + Tile->Source.Min;
+        const FVector2D Extent = bLifted ? Tile->Extent : Tile->Source.GetSize();
+        const double Depth = bLifted ? Tile->Depth : 0.0;
+        return {Layout.Left.Project(Origin, Depth), Layout.Left.Project(Origin + FVector2D(Extent.X, 0.0), Depth),
+            Layout.Left.Project(Origin + Extent, Depth), Layout.Left.Project(Origin + FVector2D(0.0, Extent.Y), Depth)};
     }
 #endif
 
@@ -1739,8 +1806,9 @@ public:
                 LastGridViewport = Size;
                 LastGridPixelScale = PixelScale;
             }
-            DrawToTexture(MainTexture, MainRenderRoot.ToSharedRef(), TargetSize, DeltaTime, PaintScale);
-            UpdateLiftedTiles(Layout);
+            const bool bSeparateFocus = !ResourcePreviewTile.IsValid() && !HasResourceInteraction();
+            RenderMainGrid(TargetSize, DeltaTime, PaintScale, bSeparateFocus);
+            UpdateLiftedTiles(Layout, bSeparateFocus);
             TickResourcePreview(Layout, DeltaTime);
             UpdateResourceRadials(Layout, Size);
             if (FooterWidget && (Section == GearSection || Section == ApparelSection || Section == ResourcesSection))
@@ -3216,7 +3284,97 @@ private:
         return {Source, Origin, Extent, Lift, Cell};
     }
 
-    void UpdateLiftedTiles(const FInventoryShellLayout& Layout)
+    void RenderMainGrid(FVector2D TargetSize, float DeltaTime, float PaintScale, bool bSeparateFocus)
+    {
+        for (auto& Surface : FocusedTileSurfaces)
+        {
+            Surface.bUsed = false;
+        }
+        if (bSeparateFocus)
+        {
+            const auto* Selected = GetSelectedTile();
+            const auto SelectedWidget = Selected ? Selected->GetCachedWidget() : nullptr;
+            if (Selected && (!MainTexture.IsValid() || !SelectedWidget
+                || FVector2D(SelectedWidget->GetPaintSpaceGeometry().GetLocalSize()).GetMin() < 1.0))
+            {
+                // Establish the layout once when opening or replacing the grid.
+                DrawToTexture(MainTexture, MainRenderRoot.ToSharedRef(), TargetSize, 0.f, PaintScale);
+            }
+            for (const auto& Row : NavigationRows)
+            {
+                for (const auto& Cell : Row.Cells)
+                {
+                    auto* Tile = Cell.Tile.Get();
+                    const auto Widget = Tile && Cell.FocusProgress > 0.f ? Tile->GetCachedWidget() : nullptr;
+                    if (!Widget)
+                    {
+                        continue;
+                    }
+                    const FVector2D TileSize = Widget->GetPaintSpaceGeometry().GetLocalSize();
+                    if (TileSize.GetMin() < 1.0)
+                    {
+                        continue;
+                    }
+
+                    auto* Cached = FocusedTileSurfaces.FindByPredicate([Tile](const auto& Surface) { return Surface.Tile == Tile; });
+                    if (!Cached)
+                    {
+                        Cached = FocusedTileSurfaces.FindByPredicate([](const auto& Surface) { return !Surface.Tile.IsValid(); });
+                        if (!Cached)
+                        {
+                            Cached = &FocusedTileSurfaces.AddDefaulted_GetRef();
+                        }
+                        Cached->Tile = Tile;
+                    }
+                    const auto ContentPixels = TileSize * PaintScale;
+                    const uint32 Revision = Tile->GetItemPresentationRevision();
+                    const float Opacity = Widget->GetRenderOpacity();
+                    if (!Cached->Texture.IsValid() || Cached->Widget.Pin() != Widget || Cached->Theme != Tile->Theme.Get()
+                        || Cached->ContentPixels != ContentPixels || Cached->PaintScale != PaintScale
+                        || Cached->Focus != Cell.FocusProgress || Cached->Revision != Revision || Cached->Opacity != Opacity)
+                    {
+                        const FVector2D Raster(FMath::CeilToDouble(ContentPixels.X) + 2.f * TileSurfacePaddingPixels,
+                            FMath::CeilToDouble(ContentPixels.Y) + 2.f * TileSurfacePaddingPixels);
+                        const auto Capture = SNew(SCIInventoryTileCapture).Tile(Widget)
+                            .TileSize(TileSize).Padding(TileSurfacePaddingPixels / PaintScale);
+                        DrawToTexture(Cached->Texture, Capture, Raster, DeltaTime, PaintScale);
+                        Cached->Widget = Widget;
+                        Cached->Theme = Tile->Theme.Get();
+                        Cached->ContentPixels = ContentPixels;
+                        Cached->PaintScale = PaintScale;
+                        Cached->Focus = Cell.FocusProgress;
+                        Cached->Revision = Revision;
+                        Cached->Opacity = Opacity;
+                    }
+                    if (Cached->Texture.IsValid())
+                    {
+                        Cached->bUsed = true;
+                        Tile->SetGridPaintSuppressed(true);
+                    }
+                }
+            }
+        }
+        DrawToTexture(MainTexture, MainRenderRoot.ToSharedRef(), TargetSize, DeltaTime, PaintScale);
+        for (auto& Surface : FocusedTileSurfaces)
+        {
+            if (Surface.bUsed)
+            {
+                if (auto* Tile = Surface.Tile.Get())
+                {
+                    Tile->SetGridPaintSuppressed(false);
+                }
+            }
+            else
+            {
+                // Keep the render target available for the next selection.
+                Surface.Tile.Reset();
+                Surface.Widget.Reset();
+                Surface.Theme.Reset();
+            }
+        }
+    }
+
+    void UpdateLiftedTiles(const FInventoryShellLayout& Layout, bool bSeparateFocus)
     {
         const auto* Grid = NavigationGrid.Get();
         const auto GridWidget = Grid ? Grid->GetCachedWidget() : nullptr;
@@ -3237,16 +3395,33 @@ private:
                     continue;
                 }
 
-                auto Source = TileBounds(*Widget, *GridWidget, Layout.Scale);
-                Source.Min = Source.Min.ComponentMax(FVector2D::ZeroVector);
-                Source.Max = Source.Max.ComponentMin(Layout.MainExtent);
+                const auto Bounds = TileBounds(*Widget, *GridWidget, Layout.Scale);
+                const FBox2D Source(Bounds.Min.ComponentMax(FVector2D::ZeroVector),
+                    Bounds.Max.ComponentMin(Layout.MainExtent));
                 if (Source.GetSize().GetMin() <= 0.0)
                 {
                     continue;
                 }
 
-                LiftedTiles.Add(FocusedTilePlacement(Layout, Source, {X, Y},
-                    FMath::SmoothStep(0.f, 1.f, Cell.FocusProgress)));
+                auto Placement = FocusedTilePlacement(Layout, Source, {X, Y},
+                    FMath::SmoothStep(0.f, 1.f, Cell.FocusProgress));
+                if (bSeparateFocus)
+                {
+                    const auto* Surface = FocusedTileSurfaces.FindByPredicate(
+                        [Tile](const auto& Entry) { return Entry.Tile == Tile; });
+                    if (!Surface)
+                    {
+                        continue;
+                    }
+                    const FVector2D Scale = Placement.Extent / Source.GetSize();
+                    const FVector2D PixelSize = Bounds.GetSize() * Scale / Surface->ContentPixels;
+                    Placement.Surface = Surface->Texture.Get();
+                    Placement.SurfaceOrigin = Placement.Origin + (Bounds.Min - Source.Min) * Scale
+                        - PixelSize * TileSurfacePaddingPixels;
+                    Placement.SurfaceExtent = FVector2D(Surface->Texture->SizeX, Surface->Texture->SizeY) * PixelSize;
+                    Placement.bClipToGrid = Bounds.Min != Source.Min || Bounds.Max != Source.Max;
+                }
+                LiftedTiles.Add(MoveTemp(Placement));
             }
         }
     }
@@ -3261,11 +3436,15 @@ private:
             return;
         }
 
-        // Draw the flat grid around the animated cards, then sample each card
-        // once at its projected depth. The original footprint stays clear.
+        // Resource stack reflow still samples bands of the grid. Lifted selection tiles
+        // have their own complete surfaces and are absent from the grid texture.
         TArray<FBox2D> FlatRegions{FBox2D(FVector2D::ZeroVector, RasterExtent)};
         for (const auto& Tile : LiftedTiles)
         {
+            if (Tile.Surface.IsValid())
+            {
+                continue;
+            }
             TArray<FBox2D> Remaining;
             for (const auto& Region : FlatRegions)
             {
@@ -3313,7 +3492,16 @@ private:
                 Elements.PushClip(FSlateClippingZone(Point({0.0, 0.0}), Point({Layout.MainExtent.X, 0.0}),
                     Point({0.0, Layout.MainExtent.Y}), Point(Layout.MainExtent)));
             }
-            DrawRegion(Tile.Source, Tile.Origin, Tile.Extent, Tile.Depth, Tile.Cell == GridFocus ? Layer + 2 : Layer + 1);
+            const int32 DrawLayer = Tile.Cell == GridFocus ? Layer + 2 : Layer + 1;
+            if (auto* Surface = Tile.Surface.Get())
+            {
+                DrawSurface(Geometry, Elements, DrawLayer, Layout.Left, Surface, Tile.SurfaceOrigin, Tile.SurfaceExtent,
+                    0.0, 1.0, 1.0, nullptr, Tile.Depth);
+            }
+            else
+            {
+                DrawRegion(Tile.Source, Tile.Origin, Tile.Extent, Tile.Depth, DrawLayer);
+            }
             if (Tile.bClipToGrid)
             {
                 Elements.PopClip();
@@ -4524,6 +4712,7 @@ private:
     TStrongObjectPtr<UTextureRenderTarget2D> MenuTexture;
     TStrongObjectPtr<UTextureRenderTarget2D> MainTexture;
     TArray<FInventoryTileLift> LiftedTiles;
+    TArray<FFocusedTileSurface> FocusedTileSurfaces;
     FSlateRoundedBoxBrush InspectorBrush{FLinearColor::Transparent, 0.f};
     TSharedPtr<SBorder> InspectorWidget;
     TWeakObjectPtr<const UCIInventoryTile> InspectorTile;
@@ -4830,6 +5019,11 @@ int32 UCIInventoryShell::GetResourceReflowTileCountForTest() const
 double UCIInventoryShell::GetGridTileLiftForTest(FIntPoint Cell) const
 {
     return Shell ? Shell->GetGridTileLift(Cell) : 0.0;
+}
+
+TArray<FVector2D> UCIInventoryShell::GetFocusedTileOutlineForTest(FVector2D Size, bool bLifted) const
+{
+    return Shell ? Shell->GetFocusedTileOutline(Size, bLifted) : TArray<FVector2D>();
 }
 
 FText UCIInventoryShell::GetInspectorLabelForTest() const

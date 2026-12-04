@@ -194,6 +194,7 @@ public:
 
     virtual void BindItem(const FCFMagritteBinding& Item);
     void UpdateItemBinding(const FCFMagritteBinding& Item, bool bPresentationChanged);
+    void SetGridPaintSuppressed(bool bSuppressed);
     uint32 GetItemPresentationRevision() const { return ItemPresentationRevision; }
     UTexture* GetInspectorIcon() const { return ResolveTileIcon(); }
     const TOptional<FCFMagritteBinding>& GetInspectorItem() const { return InspectorItem; }
@@ -201,6 +202,8 @@ public:
     virtual const FString& GetArtDefinitionIdentifier() const { return DefinitionIdentifier; }
 
 protected:
+    virtual TSharedRef<SWidget> RebuildWidget() override;
+    virtual void ReleaseSlateResources(bool bReleaseChildren) override;
     virtual TSharedRef<SWidget> BuildTileContent() override final;
     virtual TSharedRef<SWidget> BuildInventoryContent();
 
@@ -220,6 +223,7 @@ protected:
 
 private:
     UTexture* ResolveTileIcon() const;
+    TWeakPtr<SWidget> TileFrame;
     TOptional<FCFMagritteBinding> InspectorItem;
     uint32 ItemPresentationRevision = 0;
     FText ItemLabel;
