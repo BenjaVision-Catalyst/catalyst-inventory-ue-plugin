@@ -7,6 +7,7 @@
   "Category": "Catalyst",
   "CanContainContent": false,
   "Plugins": [
+    { "Name": "CatalystFoundation", "Enabled": true },
     { "Name": "CatalystInventory", "Enabled": true },
     { "Name": "CatalystUsers", "Enabled": true },
     { "Name": "CatalystConnect", "Enabled": true }

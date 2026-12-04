@@ -1,4 +1,6 @@
 #include "CIInventoryView.h"
+
+#include <algorithm>
 #include "Styling/CoreStyle.h"
 
 #include "Engine/LocalPlayer.h"
@@ -74,9 +76,10 @@ bool SameDescription(const magritte::Description& Before, const magritte::Descri
         && Before.properties == After.properties);
 }
 
-bool SameItemContent(const FCFMagritteBinding& Before, const FCFMagritteBinding& After, int32 Depth = 0)
+bool SameItemContent(const FCFMagritteBinding& Before, const FCFMagritteBinding& After, int32 Depth = 0,
+    bool bCompareModValues = false)
 {
-    if (Depth > 8 || Before.ObjectId() != After.ObjectId() || !SameDescription(Before.Describe(), After.Describe()))
+    if (Depth > 8 || !SameDescription(Before.Describe(), After.Describe()))
     {
         return false;
     }
@@ -85,6 +88,15 @@ bool SameItemContent(const FCFMagritteBinding& Before, const FCFMagritteBinding&
     if (OldFields.size() != NewFields.size())
     {
         return false;
+    }
+    if (Before.ObjectId() != After.ObjectId() && !bCompareModValues)
+    {
+        const auto Slot = std::ranges::find_if(OldFields,
+            [](const auto& Field) { return Field->id == "equipmentSlotIdentifier"; });
+        if (Slot == OldFields.end() || Before.Read(**Slot).isNil() || !(Before.Read(**Slot) == After.Read(**Slot)))
+        {
+            return false;
+        }
     }
     for (size_t Index = 0; Index < OldFields.size(); ++Index)
     {
@@ -99,7 +111,9 @@ bool SameItemContent(const FCFMagritteBinding& Before, const FCFMagritteBinding&
         {
             continue;
         }
-        if (!(Before.Read(Field) == After.Read(Replacement)))
+        // The same mod can have different record IDs on an owned item and on its slot.
+        const bool bModSlots = Field.id == "modSlots";
+        if (!bModSlots && !(Before.Read(Field) == After.Read(Replacement)))
         {
             return false;
         }
@@ -122,7 +136,7 @@ bool SameItemContent(const FCFMagritteBinding& Before, const FCFMagritteBinding&
             }
             for (int32 Entry = 0; Entry < Old.Num(); ++Entry)
             {
-                if (!SameItemContent(Old[Entry], New[Entry], Depth + 1))
+                if (!SameItemContent(Old[Entry], New[Entry], Depth + 1, bModSlots))
                 {
                     return false;
                 }

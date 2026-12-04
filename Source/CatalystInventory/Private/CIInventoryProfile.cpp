@@ -78,7 +78,8 @@ TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeUser(const FString& Json
 
 namespace
 {
-TOptional<FCFMagritteBinding> DecodeProfileReply(TConstArrayView<uint8> Body, const FString* UserId)
+TOptional<FCFMagritteBinding> DecodeProfileReply(TConstArrayView<uint8> Body, const FString* UserId,
+    std::shared_ptr<const magritte::Graph>* OutGraph = nullptr)
 {
     if (Body.IsEmpty() || Body.Num() > MaximumReplyBytes)
     {
@@ -87,7 +88,7 @@ TOptional<FCFMagritteBinding> DecodeProfileReply(TConstArrayView<uint8> Body, co
 
     if (Body.Num() < 4 || FMemory::Memcmp(Body.GetData(), "ZLIB", 4) != 0)
     {
-        return DecodeUserUtf8(std::string(reinterpret_cast<const char*>(Body.GetData()), Body.Num()), UserId);
+        return DecodeUserUtf8(std::string(reinterpret_cast<const char*>(Body.GetData()), Body.Num()), UserId, MaximumGraphBytes, OutGraph);
     }
     if (Body.Num() <= ZlibHeaderBytes)
     {
@@ -107,14 +108,15 @@ TOptional<FCFMagritteBinding> DecodeProfileReply(TConstArrayView<uint8> Body, co
     {
         return {};
     }
-    return DecodeUserUtf8(Json, UserId);
+    return DecodeUserUtf8(Json, UserId, MaximumGraphBytes, OutGraph);
 }
 
 }
 
-TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeReply(TConstArrayView<uint8> Body, const FString& UserId)
+TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeReply(TConstArrayView<uint8> Body, const FString& UserId,
+    std::shared_ptr<const magritte::Graph>* OutGraph)
 {
-    return DecodeProfileReply(Body, &UserId);
+    return DecodeProfileReply(Body, &UserId, OutGraph);
 }
 
 TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeCurrentUserReply(TConstArrayView<uint8> Body)

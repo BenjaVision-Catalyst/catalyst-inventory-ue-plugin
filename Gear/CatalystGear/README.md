@@ -25,8 +25,12 @@ address and certificate pin. It reads the development proofs from `sign-in.json`
 and runs a disposable Gear Inventory snapshot with one owned Pointman.
 
 Use `--play-in-editor` with the ThatGame project to qualify its actual
-FirstPlanet Inventory view and the wearable equip path. Use `--serve` with the
-same saved profile and development identities to keep the local Prototype
+FirstPlanet Inventory view. The selected item appears as soon as the player
+confirms a slot choice. Successful replies keep the displayed loadout steady.
+A rejected choice restores the committed slot and alerts the player. The test
+delays equip replies and rejects a weapon move to cover both outcomes.
+
+Use `--serve` with the same saved profile and development identities to keep the local Prototype
 Gateway available for manual editor play. Create the printed stop file to stop
 that development Runtime.
 

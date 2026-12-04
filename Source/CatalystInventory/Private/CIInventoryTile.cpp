@@ -214,7 +214,7 @@ float UCIInventoryTile::GetVisibleTierBandWidth() const
 
 TSharedRef<SWidget> UCIInventoryTile::BuildTileContent()
 {
-    const auto Content = SNew(SBox)
+    return SNew(SBox)
         .MinDesiredWidth_Lambda([this] { return FOptionalSize(GetInventoryTheme().MinimumSize.X); })
         .MinDesiredHeight_Lambda([this] { return FOptionalSize(GetInventoryTheme().MinimumSize.Y); })
     [
@@ -244,22 +244,6 @@ TSharedRef<SWidget> UCIInventoryTile::BuildTileContent()
         + SHorizontalBox::Slot().FillWidth(1.f)
         [BuildInventoryContent()]
     ];
-    return SNew(SOverlay)
-        + SOverlay::Slot()[Content]
-        + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(4.f)
-        [
-            SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-            .BorderBackgroundColor(FSlateColor(FLinearColor(0.04f, 0.07f, 0.06f, 0.95f)))
-            .Padding(FMargin(5.f, 2.f))
-            .Visibility_Lambda([this] {
-                return EquipPending && EquipPending() ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
-            })
-            [
-                SNew(STextBlock).Text(NSLOCTEXT("Inventory", "EquipPending", "Equipping…"))
-                .Font_Lambda([this] { return GetInventoryTheme().CountFont; })
-                .ColorAndOpacity_Lambda([this] { return FSlateColor(GetInventoryTheme().TextTint); })
-            ]
-        ];
 }
 
 TSharedRef<SWidget> UCIInventoryTile::BuildInventoryContent()

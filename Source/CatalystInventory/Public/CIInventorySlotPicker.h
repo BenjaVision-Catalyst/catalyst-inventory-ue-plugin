@@ -21,7 +21,6 @@ struct FCIInventorySlotPicker
     FText Heading;
     TArray<FCIInventorySlotChoice> Choices;
     TFunction<bool(const FString&)> Equip;
-    TFunction<bool()> IsEquipPending;
 };
 
 using FCIInventorySlotPickerSource = TFunction<TOptional<FCIInventorySlotPicker>(const FCFMagritteBinding&)>;

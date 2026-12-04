@@ -750,6 +750,42 @@ public:
 
 #if WITH_DEV_AUTOMATION_TESTS
     int32 GetInspectorStrokeCount() const { return InspectorStrokes.Num(); }
+    bool ConfirmSlotChoiceForTest(const FCFMagritteBinding& Slot, const FString& Identifier)
+    {
+        for (int32 Row = 0; Row < NavigationRows.Num(); ++Row)
+        {
+            const int32 Column = NavigationRows[Row].Cells.IndexOfByPredicate([&Slot](const auto& Cell)
+            {
+                const auto* Tile = Cell.Tile.Get();
+                return Tile && Tile->GetInspectorItem() && Tile->GetInspectorItem()->ObjectId() == Slot.ObjectId();
+            });
+            if (Column < 0)
+            {
+                continue;
+            }
+
+            GridFocus = {Column, Row};
+            const FKeyEvent Confirm(EKeys::Gamepad_FaceButton_Bottom, FModifierKeysState(), 0, false, 0, 0);
+            OnKeyDown(GetCachedGeometry(), Confirm);
+            if (!SlotPicker)
+            {
+                return false;
+            }
+            SlotChoice = SlotPicker->Choices.IndexOfByPredicate([&Identifier](const auto& Choice)
+            {
+                return Choice.Identifier == Identifier;
+            });
+            if (SlotChoice < 0)
+            {
+                SlotPicker.Reset();
+                return false;
+            }
+            OnKeyDown(GetCachedGeometry(), Confirm);
+            return !SlotPicker;
+        }
+        return false;
+    }
+
     TPair<bool, int32> GetInspectorScrollbarState() const
     {
         return { InspectorTexture.IsValid() && InspectorScroll->GetViewFraction() < 1.f, InspectorPaintCount };
@@ -1965,7 +2001,6 @@ private:
             return;
         }
         const auto Identifier = SlotPicker->Choices[SlotChoice].Identifier;
-        const TWeakObjectPtr<UCIInventoryTile> Tile(GetSelectedTile());
         auto Picker = MoveTemp(*SlotPicker);
         SlotPicker.Reset();
         // Local sources can publish synchronously.
@@ -1973,10 +2008,6 @@ private:
         if (!Picker.Equip(Identifier))
         {
             SlotPicker = MoveTemp(Picker);
-        }
-        else if (auto* PendingTile = Tile.Get(); PendingTile && Picker.IsEquipPending)
-        {
-            PendingTile->SetEquipPending(MoveTemp(Picker.IsEquipPending));
         }
     }
 
@@ -4612,6 +4643,11 @@ void UCIInventoryShell::RestoreSavedSetsState(const UCIInventoryShell& Previous)
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
+bool UCIInventoryShell::ConfirmSlotChoiceForTest(const FCFMagritteBinding& Slot, const FString& Identifier) const
+{
+    return Shell && Shell->ConfirmSlotChoiceForTest(Slot, Identifier);
+}
+
 FIntPoint UCIInventoryShell::GetFocusedGridCellForTest() const
 {
     return Shell ? Shell->GetGridFocus() : RestoredGridFocus;

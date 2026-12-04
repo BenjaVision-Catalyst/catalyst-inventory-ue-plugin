@@ -80,6 +80,7 @@ public:
         return true;
     }
 
+    bool ConfirmSlotChoiceForTest(const FCFMagritteBinding& Slot, const FString& Identifier) const;
     FIntPoint GetFocusedGridCellForTest() const;
     const class UCIInventoryTile* GetFocusedTileForTest() const;
     FText GetInspectorLabelForTest() const;

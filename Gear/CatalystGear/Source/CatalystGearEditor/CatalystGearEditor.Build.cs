@@ -7,7 +7,7 @@ public class CatalystGearEditor : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PrivateDependencyModuleNames.AddRange(new[] {
             "Core", "CoreUObject", "Engine", "EditorSubsystem", "Json", "Slate", "SlateCore", "ToolMenus",
-            "UnrealEd", "CatalystConnect", "CatalystConnectEditor", "CatalystUsersEditor"
+            "UnrealEd", "CatalystConnect", "CatalystConnectEditor", "CatalystUsersEditor", "CatalystFoundation", "MagritteNative"
         });
     }
 }
