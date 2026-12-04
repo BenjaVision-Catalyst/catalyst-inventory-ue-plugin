@@ -416,10 +416,13 @@ public:
         CloseBounds = FSlateRect(Right + ActionPromptGap, 0.0, Geometry.GetLocalSize().X, 25.0);
         if (SlotPickerOpen.Get())
         {
-            const double ConfirmRight = Right;
-            DrawPrompt(NSLOCTEXT("Inventory", "EquipActionLabel", "Equip"), EKeys::Enter,
-                EKeys::Gamepad_FaceButton_Bottom, SlotChoiceAvailable.Get());
-            ConfirmBounds = FSlateRect(Right + ActionPromptGap, 0.0, ConfirmRight, 25.0);
+            if (SlotChoiceAvailable.Get())
+            {
+                const double ConfirmRight = Right;
+                DrawPrompt(NSLOCTEXT("Inventory", "EquipActionLabel", "Equip"), EKeys::Enter,
+                    EKeys::Gamepad_FaceButton_Bottom);
+                ConfirmBounds = FSlateRect(Right + ActionPromptGap, 0.0, ConfirmRight, 25.0);
+            }
             return Layer + 2;
         }
         const FText SectionAction = bResources
@@ -602,7 +605,7 @@ public:
                 .SavedSetsOpen_Lambda([this] { return bSavedSetsOpen; })
                 .SlotPickerOpen_Lambda([this] { return SlotPicker.IsSet(); })
                 .SlotPickerAvailable_Lambda([this] { return SlotPickerSource && HasSavedSets(ActionSection.Get()); })
-                .SlotChoiceAvailable_Lambda([this] { return SlotPicker && SlotPicker->Choices.IsValidIndex(SlotChoice); })
+                .SlotChoiceAvailable_Lambda([this] { return SlotPicker && SlotPicker->Equip && SlotPicker->Choices.IsValidIndex(SlotChoice); })
                 .ResourceOpen_Lambda([this] { return ResourcePreviewTile.IsValid() && ResourceFrameHoldUntil == 0.0 && !IsResourceCommitted(); })
                 .ResourceAvailable_Lambda([this] { return ResourceActions.Read && GetSelectedTile() && !ResourceDropRequest.IsValid(); })
                 .ResourceCanSplit_Lambda([this] { return CanCommitResource(false); })
