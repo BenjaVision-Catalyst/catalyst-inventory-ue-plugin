@@ -3726,10 +3726,8 @@ private:
 
         const auto* Theme = InventoryTheme.Get();
         const auto Label = [&](const FText& Text) { return InspectorText(Text, Theme->LabelFont); };
-        const auto Metres = [&](int64 Value) {
-            return Label(FText::Format(NSLOCTEXT("Inventory", "FalloffMetres", "{0} m"), FText::AsNumber(Value)));
-        };
-        const auto MaxDistance = Metres(int64(Points.Last().X));
+        const auto MaxDistance = Label(FText::Format(NSLOCTEXT("Inventory", "FalloffMetres", "{0}m"),
+            FText::AsNumber(int64(Points.Last().X))));
         const double LongestRange = Points.Last().X;
         const double InitialDamage = Points[0].Y;
         const double DamageDrop = InitialDamage - Points.Last().Y;
@@ -3743,16 +3741,165 @@ private:
                 SNew(SCIInspectorLines)
                 .Stroke(MoveTemp(Points))
                 .Height(40.f)
-                .Tracks(TArray<TArray<FVector2D>>{{{0.0, 0.0}, {1.0, 0.0}}, {{0.0, 1.0}, {1.0, 1.0}}})
+                .Tracks(TArray<TArray<FVector2D>>{{{0.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}}, {{1.0, 1.0}, {1.0, 0.0}}})
                 .Tint(Theme->TextTint)
                 .Sink(InspectorStrokeSink())
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.f, 3.f, 0.f, 0.f)
             [
                 SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().FillWidth(1.f)[Metres(0)]
+                + SHorizontalBox::Slot().FillWidth(1.f)[Label(FText::AsNumber(0))]
                 + SHorizontalBox::Slot().AutoWidth()[MaxDistance]
             ];
+    }
+
+    static FText FormatInspectorReload(magritte::Value Data)
+    {
+        if (auto* Text = std::get_if<std::string>(&Data.data); Text && Text->ends_with('s'))
+        {
+            Text->pop_back();
+            while (Text->ends_with(' ')) { Text->pop_back(); }
+        }
+        if (const auto Seconds = CIInventoryRowData::Number(Data))
+        {
+            FNumberFormattingOptions Format;
+            Format.SetMinimumFractionalDigits(1);
+            Format.SetMaximumFractionalDigits(1);
+            return FText::AsNumber(*Seconds, &Format);
+        }
+        return InspectorValue(Data);
+    }
+
+    TSharedPtr<SWidget> BuildWeaponHandlingCard(const FCFMagritteBinding& Inspector)
+    {
+        TOptional<double> Accuracy, Stability;
+        FText ReloadTime;
+        TSharedPtr<SWidget> StatsPlot, FalloffPlot;
+        for (const auto& Field : Inspector.Describe().orderedChildren())
+        {
+            if (!IsInspectorFieldVisible(*Field))
+            {
+                continue;
+            }
+            const auto Section = Inspector.Follow(*Field);
+            const auto Kind = Field->property("metadata:ciCard");
+            const auto* Card = std::get_if<std::string>(&Kind.data);
+            if (!Section || !Card)
+            {
+                continue;
+            }
+            if (*Card == "falloff")
+            {
+                FalloffPlot = BuildFalloffPlot(*Section);
+                continue;
+            }
+            const bool bStats = *Card == "stats";
+            if (!bStats && *Card != "meters")
+            {
+                continue;
+            }
+            if (bStats)
+            {
+                StatsPlot = BuildFalloffPlot(*Field);
+            }
+            for (const auto& Row : Section->Describe().orderedChildren())
+            {
+                if (!IsInspectorFieldVisible(*Row))
+                {
+                    continue;
+                }
+                const auto Name = InspectorValue(Row->property("label")).ToString();
+                auto Data = Section->Read(*Row);
+                if (Name.Equals(TEXT("Reload Time"), ESearchCase::IgnoreCase))
+                {
+                    ReloadTime = FormatInspectorReload(MoveTemp(Data));
+                    continue;
+                }
+
+                auto* Meter = Name.Equals(TEXT("Accuracy"), ESearchCase::IgnoreCase) ? &Accuracy
+                    : Name.Equals(TEXT("Stability"), ESearchCase::IgnoreCase) ? &Stability : nullptr;
+                if (Meter)
+                {
+                    if (auto* Text = std::get_if<std::string>(&Data.data); Text && Text->ends_with('%'))
+                    {
+                        Text->pop_back();
+                    }
+                    if (const auto Percent = CIInventoryRowData::Number(Data); Percent && *Percent >= 0.0 && *Percent <= 100.0)
+                    {
+                        *Meter = *Percent / 100.0;
+                    }
+                }
+            }
+        }
+
+        const auto& Plot = FalloffPlot ? FalloffPlot : StatsPlot;
+        if (!Accuracy && !Stability && ReloadTime.IsEmpty() && !Plot)
+        {
+            return nullptr;
+        }
+        const auto* Theme = InventoryTheme.Get();
+        auto Body = SNew(SVerticalBox);
+        const auto AddMeter = [&](const FText& Label, const TOptional<double>& Fill)
+        {
+            if (Fill)
+            {
+                Body->AddSlot().AutoHeight().Padding(0.f, 0.f, 0.f, 6.f)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight()[InspectorText(Label, Theme->LabelFont)]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SNew(SCIInspectorLines)
+                        .Tracks(TArray<TArray<FVector2D>>{{{0.0, .1}, {0.0, .8}, {1.0, .8}, {1.0, .1}}})
+                        .Stroke(*Fill > 0.0 ? TArray<FVector2D>{{0.0, .8}, {*Fill, .8}, {*Fill, .4}} : TArray<FVector2D>{})
+                        .Tint(Theme->TextTint)
+                        .Height(7.f)
+                        .Thickness(2.5f)
+                        .Sink(InspectorStrokeSink())
+                    ]
+                ];
+            }
+        };
+        AddMeter(NSLOCTEXT("Inventory", "WeaponAccuracy", "Accuracy"), Accuracy);
+        AddMeter(NSLOCTEXT("Inventory", "WeaponStability", "Stability"), Stability);
+        if (!ReloadTime.IsEmpty())
+        {
+            auto ValueFont = Theme->InspectorTitleFont;
+            ValueFont.Size = Theme->LabelFont.Size;
+            Body->AddSlot().AutoHeight()
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 5.f, 0.f)
+                [InspectorText(NSLOCTEXT("Inventory", "WeaponHandlingReload", "Reload Time:"), Theme->LabelFont)]
+                + SHorizontalBox::Slot().AutoWidth()
+                [
+                    SNew(STextBlock)
+                    .Text(FText::Format(NSLOCTEXT("Inventory", "WeaponHandlingSeconds", "{0}s"), ReloadTime))
+                    .Font(ValueFont)
+                    .ColorAndOpacity(FSlateColor(Theme->InspectorStatAccent))
+                ]
+            ];
+        }
+        if (Plot)
+        {
+            Body->AddSlot().AutoHeight().Padding(0.f, 8.f, 0.f, 3.f)
+            [InspectorText(NSLOCTEXT("Inventory", "WeaponDamageDropOff", "Damage Drop Off"), Theme->LabelFont)];
+            Body->AddSlot().AutoHeight()[Plot.ToSharedRef()];
+        }
+        auto HeadingFont = Theme->InspectorTitleFont;
+        HeadingFont.Size = Theme->GroupLabelFont.Size;
+        return SNew(SBorder).Tag(TEXT("InventoryWeaponHandling")).BorderImage(&InspectorBrush).Padding(0.f)
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+                .BorderBackgroundColor(FLinearColor(1.f, 1.f, 1.f, .06f)).Padding(FMargin(8.f, 4.f))
+                [InspectorText(NSLOCTEXT("Inventory", "WeaponHandlingHeading", "Weapon Handling"), HeadingFont)]
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(8.f)
+            [Body]
+        ];
     }
 
     TSharedRef<SWidget> BuildInspectorStatsGrid(const FCFMagritteBinding& Section) const
@@ -3803,7 +3950,9 @@ private:
             const FString Name = Label.ToString();
             if (Name.Equals(TEXT("DPS"), ESearchCase::IgnoreCase)
                 || Name.Equals(TEXT("Damage per second"), ESearchCase::IgnoreCase)
-                || Name.Equals(TEXT("Headshot Damage"), ESearchCase::IgnoreCase))
+                || Name.Equals(TEXT("Headshot Damage"), ESearchCase::IgnoreCase)
+                || Name.Equals(TEXT("Accuracy"), ESearchCase::IgnoreCase)
+                || Name.Equals(TEXT("Stability"), ESearchCase::IgnoreCase))
             {
                 continue;
             }
@@ -3813,7 +3962,7 @@ private:
             const FString Unit = bRange ? TEXT("m") : bReload ? TEXT("s") : TEXT("");
             if (auto* Text = std::get_if<std::string>(&Data.data))
             {
-                if ((bRange && Text->ends_with('m')) || (bReload && Text->ends_with('s')))
+                if (bRange && Text->ends_with('m'))
                 {
                     Text->pop_back();
                     while (Text->ends_with(' ')) { Text->pop_back(); }
@@ -3827,7 +3976,7 @@ private:
                     }
                 }
             }
-            auto Value = InspectorValue(Data);
+            auto Value = bReload ? FormatInspectorReload(Data) : InspectorValue(Data);
             if (Value.IsEmpty())
             {
                 continue;
@@ -3839,16 +3988,6 @@ private:
                 if (const auto Number = CIInventoryRowData::Number(Data))
                 {
                     Value = CIInventoryRowData::FormatCompactNumber(*Number);
-                }
-            }
-            else if (bReload)
-            {
-                if (const auto Seconds = CIInventoryRowData::Number(Data))
-                {
-                    FNumberFormattingOptions Format;
-                    Format.SetMinimumFractionalDigits(1);
-                    Format.SetMaximumFractionalDigits(1);
-                    Value = FText::AsNumber(*Seconds, &Format);
                 }
             }
             AddStat(Label, Value, Unit);
@@ -4088,6 +4227,7 @@ private:
                 }
                 if (const auto Inspector = Item->Follow("inspector"))
                 {
+                    auto HandlingCard = bWeapon ? BuildWeaponHandlingCard(*Inspector) : nullptr;
                     for (const auto& Field : Inspector->Describe().orderedChildren())
                     {
                         if (!IsInspectorFieldVisible(*Field))
@@ -4098,17 +4238,27 @@ private:
                         {
                             const auto Kind = Field->property("metadata:ciCard");
                             const auto* Card = std::get_if<std::string>(&Kind.data);
-                            if (!(bWeapon && Card && *Card == "stats"))
+                            const bool bCoreStats = bWeapon && Card && *Card == "stats";
+                            const bool bHandlingSection = bWeapon && Card && (*Card == "meters" || *Card == "falloff");
+                            if (!bHandlingSection)
                             {
-                                AddInspectorHeading(*Content,
-                                    CIInventoryRowData::NormalizeLabel(InspectorValue(Field->property("label"))));
+                                if (!bCoreStats)
+                                {
+                                    AddInspectorHeading(*Content,
+                                        CIInventoryRowData::NormalizeLabel(InspectorValue(Field->property("label"))));
+                                }
+                                Content->AddSlot().AutoHeight()[BuildInspectorCard(*Field, *Section, bWeapon)];
+                                if (const auto Plot = !bWeapon ? BuildFalloffPlot(*Field) : nullptr)
+                                {
+                                    AddInspectorHeading(*Content, NSLOCTEXT("Inventory", "FalloffHeading", "Damage Falloff"));
+                                    Content->AddSlot().AutoHeight()
+                                    [SNew(SBorder).BorderImage(&InspectorBrush).Padding(8.f)[Plot.ToSharedRef()]];
+                                }
                             }
-                            Content->AddSlot().AutoHeight()[BuildInspectorCard(*Field, *Section, bWeapon)];
-                            if (const auto Plot = BuildFalloffPlot(*Field))
+                            if ((bCoreStats || bHandlingSection) && HandlingCard)
                             {
-                                AddInspectorHeading(*Content, NSLOCTEXT("Inventory", "FalloffHeading", "Damage Falloff"));
-                                Content->AddSlot().AutoHeight()
-                                [SNew(SBorder).BorderImage(&InspectorBrush).Padding(8.f)[Plot.ToSharedRef()]];
+                                Content->AddSlot().AutoHeight().Padding(0.f, 6.f, 0.f, 0.f)[HandlingCard.ToSharedRef()];
+                                HandlingCard.Reset();
                             }
                         }
                         else if (const auto Text = InspectorValue(Inspector->Read(*Field)); !Text.IsEmpty())

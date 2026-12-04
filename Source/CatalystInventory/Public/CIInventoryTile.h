@@ -60,6 +60,9 @@ public:
     float InspectorPadding = 14.f;
 
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Inventory Layout")
+    FLinearColor InspectorStatAccent = FLinearColor::FromSRGBColor(FColor(235, 118, 47));
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Inventory Layout")
     FCIInventoryScrollbarStyle Scrollbar;
 
     // Grid dimensions use the same unscaled units as the Inventory scaffold.

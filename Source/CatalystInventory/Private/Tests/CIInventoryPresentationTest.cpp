@@ -897,6 +897,18 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             {
                 TestFalse(TEXT("Core Stats has no visible heading"), ContainsText(Inspector.ToSharedRef(), TEXT("Core Stats")));
                 TestTrue(TEXT("The weapon identity still shows its type"), ContainsText(Inspector.ToSharedRef(), TEXT("Carbine")));
+                const auto Handling = FindTag(Inspector.ToSharedRef(), TEXT("InventoryWeaponHandling"));
+                if (TestTrue(TEXT("The carbine renders a Weapon Handling card"), Handling.IsValid()))
+                {
+                    const auto Card = Handling.ToSharedRef();
+                    for (const TCHAR* Label : {TEXT("Weapon Handling"), TEXT("Accuracy"), TEXT("Stability"),
+                        TEXT("Reload Time:"), TEXT("1.7s"), TEXT("Damage Drop Off"), TEXT("0"), TEXT("100m")})
+                    {
+                        TestTrue(FString::Printf(TEXT("The handling card contains %s"), Label), ContainsText(Card, Label));
+                    }
+                }
+                TestFalse(TEXT("The inspector has no separate falloff heading"),
+                    ContainsText(Inspector.ToSharedRef(), TEXT("Damage Falloff")));
             }
             if (TestTrue(TEXT("The weapon inspector renders the Core Stats grid"), StatsGrid.IsValid())
                 && TestEqual(TEXT("Core Stats uses two rows"), StatsGrid->GetChildren()->Num(), 2))
@@ -992,12 +1004,30 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             AddError(TEXT("The weapon grid did not provide a focused tile for the border check."));
         }
 
+        const auto LegacyGraph = std::make_shared<magritte::Graph>(*InspectableGraph);
+        const auto RelayInspectorId = Weapons[1].Follow("inspector")->ObjectId();
+        auto& LegacyInspector = LegacyGraph->objects.at(RelayInspectorId);
+        auto LegacyDescription = std::make_shared<magritte::Description>(*LegacyInspector.description);
+        for (auto& Field : LegacyDescription->children)
+        {
+            if (Field->id == RelayInspectorId + ":stats:section")
+            {
+                auto LegacyStats = std::make_shared<magritte::Description>(*Field);
+                LegacyStats->properties["metadata:ciFalloff"] = magritte::Value("0:100,18:100,40:55,60:55");
+                Field = LegacyStats;
+            }
+        }
+        LegacyInspector.description = LegacyDescription;
+        LegacyInspector.values.erase(RelayInspectorId + ":meters:section");
+        LegacyInspector.values.erase(RelayInspectorId + ":falloff:section");
+        const auto LegacySidearm = FCFMagritteBinding::Find(LegacyGraph, Weapons[1].ObjectId());
+
         FString EquippedIdentifier;
         Shell->SetSlotPickerSource([&](const FCFMagritteBinding&)
         {
             FCIInventorySlotPicker Picker;
             Picker.Choices = {{TEXT("equipped"), FText::FromString(TEXT("Pathfinder Carbine")), true, Weapons[2]},
-                {TEXT("reserve"), FText::FromString(TEXT("Relay Sidearm")), false, Weapons[1]}};
+                {TEXT("reserve"), FText::FromString(TEXT("Relay Sidearm")), false, LegacySidearm}};
             Picker.Equip = [&](const FString& Identifier) { EquippedIdentifier = Identifier; return true; };
             return TOptional<FCIInventorySlotPicker>(MoveTemp(Picker));
         });
@@ -1022,6 +1052,18 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
         Press(EKeys::Down);
         TestEqual(TEXT("The inspector follows the highlighted weapon before equipping"),
             Shell->GetInspectorLabelForTest().ToString(), FString(TEXT("Relay Sidearm")));
+        Widget->Tick(Geometry, .6, .2f);
+        const auto SidearmInspector = Shell->GetInspectorWidgetForTest();
+        const auto SidearmHandling = SidearmInspector
+            ? FindTag(SidearmInspector.ToSharedRef(), TEXT("InventoryWeaponHandling")) : nullptr;
+        if (TestTrue(TEXT("The legacy sidearm renders a handling card"), SidearmHandling.IsValid()))
+        {
+            const auto Card = SidearmHandling.ToSharedRef();
+            TestTrue(TEXT("Plot falloff metadata alongside reload time"), ContainsText(Card, TEXT("60m"))
+                && ContainsText(Card, TEXT("Damage Drop Off")) && ContainsText(Card, TEXT("Reload Time:")));
+            TestFalse(TEXT("Weapons without handling meters do not invent their values"),
+                ContainsText(Card, TEXT("Accuracy")) || ContainsText(Card, TEXT("Stability")));
+        }
         Press(EKeys::Enter);
         TestEqual(TEXT("The picker equips the selected compatible item"), EquippedIdentifier, FString(TEXT("reserve")));
 
