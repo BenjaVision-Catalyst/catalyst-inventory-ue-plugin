@@ -457,12 +457,6 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
         Section->children[0] = Minor;
         Modifiers.description = Section;
 
-        TStrongObjectPtr<UCIEquipmentTile> Tile(NewObject<UCIEquipmentTile>());
-        Tile->BindItem(FCFMagritteBinding::Find(MarkerGraph, PackId).GetValue());
-        const auto Surface = Tile->TakeWidget();
-        const FVector2D Size(240.f, 110.f);
-        auto* Renderer = new FWidgetRenderer(false);
-        Renderer->DrawWidget(Surface, Size);
         const auto FindTag = [](const auto& Find, const TSharedRef<SWidget>& Widget, FName Tag) -> TSharedPtr<SWidget> {
             if (Widget->GetTag() == Tag)
             {
@@ -478,25 +472,36 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
             }
             return nullptr;
         };
-        const auto Mods = FindTag(FindTag, Surface, TEXT("EquipmentTileLeftMarkers"));
-        const auto Attributes = FindTag(FindTag, Surface, TEXT("EquipmentTileRightAttributes"));
-        if (TestTrue(TEXT("The gear tile has separate mod and attribute groups"), Mods && Attributes))
+        for (const char* Kind : {"gear", "weapon"})
         {
-            TestEqual(TEXT("The left group contains only the two mod slots"), Mods->GetChildren()->Num(), 2);
-            if (TestEqual(TEXT("The right group contains only the core and minor attributes"),
-                Attributes->GetChildren()->Num(), 2))
+            TStrongObjectPtr<UCIEquipmentTile> Tile(NewObject<UCIEquipmentTile>());
+            auto TileGraph = std::make_shared<magritte::Graph>(*MarkerGraph);
+            TileGraph->objects.at(PackId).values["presentationKind"] = magritte::Value(Kind);
+            Tile->BindItem(FCFMagritteBinding::Find(TileGraph, PackId).GetValue());
+            const auto Surface = Tile->TakeWidget();
+            const FVector2D Size(240.f, 110.f);
+            auto* Renderer = new FWidgetRenderer(false);
+            Renderer->DrawWidget(Surface, Size);
+            const auto Mods = FindTag(FindTag, Surface, TEXT("EquipmentTileLeftMarkers"));
+            const auto Attributes = FindTag(FindTag, Surface, TEXT("EquipmentTileRightAttributes"));
+            if (TestTrue(TEXT("The equipment tile has separate mod and attribute groups"), Mods && Attributes))
             {
-                const auto CoreWidth = Attributes->GetChildren()->GetChildAt(0)->GetDesiredSize().X;
-                const auto MinorWidth = Attributes->GetChildren()->GetChildAt(1)->GetDesiredSize().X;
-                TestTrue(TEXT("The minor circle is smaller than the core circle"), MinorWidth < CoreWidth);
+                TestEqual(TEXT("The left group contains only the two mod slots"), Mods->GetChildren()->Num(), 2);
+                if (TestEqual(TEXT("The right group contains only the core and minor attributes"),
+                    Attributes->GetChildren()->Num(), 2))
+                {
+                    const auto CoreWidth = Attributes->GetChildren()->GetChildAt(0)->GetDesiredSize().X;
+                    const auto MinorWidth = Attributes->GetChildren()->GetChildAt(1)->GetDesiredSize().X;
+                    TestTrue(TEXT("The minor circle is smaller than the core circle"), MinorWidth < CoreWidth);
+                }
+                const auto ModPosition = Mods->GetPaintSpaceGeometry().GetAbsolutePosition();
+                const auto AttributePosition = Attributes->GetPaintSpaceGeometry().GetAbsolutePosition();
+                TestTrue(TEXT("Equipment markers sit in opposite corners of the footer"),
+                    ModPosition.X < Size.X * .5 && AttributePosition.X > Size.X * .5
+                    && ModPosition.Y > Size.Y * .5 && AttributePosition.Y > Size.Y * .5);
             }
-            const auto ModPosition = Mods->GetPaintSpaceGeometry().GetAbsolutePosition();
-            const auto AttributePosition = Attributes->GetPaintSpaceGeometry().GetAbsolutePosition();
-            TestTrue(TEXT("Gear markers sit in opposite corners of the footer"),
-                ModPosition.X < Size.X * .5 && AttributePosition.X > Size.X * .5
-                && ModPosition.Y > Size.Y * .5 && AttributePosition.Y > Size.Y * .5);
+            BeginCleanup(Renderer);
         }
-        BeginCleanup(Renderer);
     }
     return true;
 }

@@ -145,6 +145,11 @@ void UCIEquipmentTile::BindItem(const FCFMagritteBinding& Item)
     InvalidateLayoutAndVolatility();
 }
 
+bool UCIEquipmentTile::UsesSplitMarkerFooter() const
+{
+    return !IsRowPresentation() && (PresentationKind == TEXT("gear") || PresentationKind == TEXT("weapon"));
+}
+
 void UCIEquipmentTile::RefreshMarkers()
 {
     if (!LeftMarkers || !RightAttributes)
@@ -175,7 +180,7 @@ void UCIEquipmentTile::RefreshMarkers()
     }
     if (!IsRowPresentation())
     {
-        auto& AttributeBox = PresentationKind == TEXT("gear") ? *RightAttributes : *LeftMarkers;
+        auto& AttributeBox = UsesSplitMarkerFooter() ? *RightAttributes : *LeftMarkers;
         PopulateAttributes(AttributeBox, MaxedAttributes);
     }
 }
@@ -184,14 +189,14 @@ void UCIEquipmentTile::PopulateAttributes(SHorizontalBox& Box, const TArray<FStr
     const FString& ExcludedAttribute)
 {
     constexpr float MinorDiameter = 12.f;
-    const bool bGearTile = !IsRowPresentation() && PresentationKind == TEXT("gear");
+    const bool bCompactMinorMarkers = UsesSplitMarkerFooter();
     const auto Populate = [&](const TArray<FString>& Attributes, FStringView Type)
     {
         for (const FString& Id : Attributes)
         {
             if (Id != ExcludedAttribute)
             {
-                const float Size = bGearTile && MinorAttributes.Contains(Id) ? MinorDiameter : 0.f;
+                const float Size = bCompactMinorMarkers && MinorAttributes.Contains(Id) ? MinorDiameter : 0.f;
                 AddAttributeMarker(Box, Id, Type, MaximumAttributes.Contains(Id), Size);
             }
         }
@@ -276,7 +281,7 @@ TSharedRef<SWidget> UCIEquipmentTile::BuildInventoryContent()
                     .Padding(TAttribute<FMargin>::CreateLambda([this] {
                         const auto& Style = GetEquipmentTheme();
                         const float Left = GetMarkerLeftInset() - GetInventoryTheme().Spacing;
-                        const float Right = PresentationKind == TEXT("gear") ? Style.MarkerGap : Style.BadgeSize;
+                        const float Right = UsesSplitMarkerFooter() ? Style.MarkerGap : Style.BadgeSize;
                         return FMargin(Left, 0.f, Right, 0.f);
                     }))
                     [

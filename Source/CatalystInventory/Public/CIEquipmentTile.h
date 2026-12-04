@@ -97,6 +97,7 @@ protected:
     TOptional<int64> ExpertiseLevel;
 
 private:
+    bool UsesSplitMarkerFooter() const;
     void RefreshMarkers();
 
     TSharedPtr<class SHorizontalBox> LeftMarkers;
