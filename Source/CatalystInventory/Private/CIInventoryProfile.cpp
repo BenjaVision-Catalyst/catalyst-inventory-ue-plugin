@@ -5,16 +5,15 @@
 
 namespace
 {
-constexpr uint16 ProfileOperation = 103;
 constexpr int32 MaximumReplyBytes = 4080;
 constexpr int32 MaximumGraphBytes = 65536;
 constexpr int32 MaximumPreviewGraphBytes = 512 * 1024;
 constexpr int32 ZlibHeaderBytes = 8;
 
-TOptional<FCFMagritteBinding> DecodeUserUtf8(const std::string& Json, const FString& UserId, int32 Limit = MaximumGraphBytes,
+TOptional<FCFMagritteBinding> DecodeUserUtf8(const std::string& Json, const FString* UserId, int32 Limit = MaximumGraphBytes,
     std::shared_ptr<const magritte::Graph>* OutGraph = nullptr)
 {
-    if (UserId.IsEmpty())
+    if (UserId && UserId->IsEmpty())
     {
         return {};
     }
@@ -23,8 +22,32 @@ TOptional<FCFMagritteBinding> DecodeUserUtf8(const std::string& Json, const FStr
         magritte::Limits Limits;
         Limits.bytes = Limit;
         auto Graph = std::make_shared<magritte::Graph>(magritte::Graph::decode(Json, Limits));
-        const auto User = FCFMagritteBinding::Find(Graph, TCHAR_TO_UTF8(*UserId));
-        if (!User || Graph->root != "user" || User->Describe().id != Graph->root)
+        if (Graph->root != "user")
+        {
+            return {};
+        }
+
+        std::string ObjectId;
+        if (UserId)
+        {
+            ObjectId = TCHAR_TO_UTF8(**UserId);
+        }
+        else
+        {
+            for (const auto& [Id, Object] : Graph->objects)
+            {
+                if (Object.description && Object.description->id == Graph->root)
+                {
+                    if (!ObjectId.empty())
+                    {
+                        return {};
+                    }
+                    ObjectId = Id;
+                }
+            }
+        }
+        const auto User = FCFMagritteBinding::Find(Graph, ObjectId);
+        if (!User || User->Describe().id != Graph->root)
         {
             return {};
         }
@@ -50,10 +73,12 @@ TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeUser(const FString& Json
     std::shared_ptr<const magritte::Graph>* OutGraph)
 {
     const auto Utf8 = StringCast<UTF8CHAR>(*Json, Json.Len());
-    return DecodeUserUtf8(std::string(reinterpret_cast<const char*>(Utf8.Get()), Utf8.Length()), UserId, MaximumPreviewGraphBytes, OutGraph);
+    return DecodeUserUtf8(std::string(reinterpret_cast<const char*>(Utf8.Get()), Utf8.Length()), &UserId, MaximumPreviewGraphBytes, OutGraph);
 }
 
-TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeReply(TConstArrayView<uint8> Body, const FString& UserId)
+namespace
+{
+TOptional<FCFMagritteBinding> DecodeProfileReply(TConstArrayView<uint8> Body, const FString* UserId)
 {
     if (Body.IsEmpty() || Body.Num() > MaximumReplyBytes)
     {
@@ -85,6 +110,18 @@ TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeReply(TConstArrayView<ui
     return DecodeUserUtf8(Json, UserId);
 }
 
+}
+
+TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeReply(TConstArrayView<uint8> Body, const FString& UserId)
+{
+    return DecodeProfileReply(Body, &UserId);
+}
+
+TOptional<FCFMagritteBinding> CIInventoryProfile::DecodeCurrentUserReply(TConstArrayView<uint8> Body)
+{
+    return DecodeProfileReply(Body, nullptr);
+}
+
 FCCConnectRequestResult CIInventoryProfile::RequestUser(UCCSubsystem& Connect, FName Connection, UObject& Owner,
     UWorld* World, const FString& VerifiedUserId, uint64 AuthenticatedGeneration,
     TFunction<void(const FCCConnectReply&, TOptional<FCFMagritteBinding>)> OnReply)
@@ -94,12 +131,12 @@ FCCConnectRequestResult CIInventoryProfile::RequestUser(UCCSubsystem& Connect, F
         return {ECCConnectResult::InvalidArgument};
     }
 
-    return Connect.TryRequest(Connection, &Owner, World, ProfileOperation, {},
+    return Connect.TryRequest(Connection, &Owner, World, CurrentUserOperation, {},
         FCCConnectReplyCallback::CreateLambda(
             [VerifiedUserId, AuthenticatedGeneration, OnReply = MoveTemp(OnReply)](const FCCConnectReply& Reply)
             {
                 TOptional<FCFMagritteBinding> User;
-                if (Reply.Status == 0 && Reply.Operation == ProfileOperation && Reply.Generation == AuthenticatedGeneration)
+                if (Reply.Status == 0 && Reply.Operation == CurrentUserOperation && Reply.Generation == AuthenticatedGeneration)
                 {
                     User = DecodeReply(Reply.Body, VerifiedUserId);
                 }
