@@ -827,7 +827,10 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                     }
                     return false;
                 };
+                const auto RightEdgeTop = FMath::Lerp(Lifted[1], Lifted[2], .2);
+                const auto RightEdgeBottom = FMath::Lerp(Lifted[1], Lifted[2], .8);
                 int32 LiftedBorderPixels = 0;
+                int32 RightEdgePixels = 0;
                 int32 LeftBehindPixels = 0;
                 for (int32 Y = 0; Y < int32(Size.Y); ++Y)
                 {
@@ -842,6 +845,11 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                         if (NearLiftedBorder(Point))
                         {
                             ++LiftedBorderPixels;
+                            const auto RightEdge = FMath::ClosestPointOnSegment2D(Point, RightEdgeTop, RightEdgeBottom);
+                            if (FVector2D::DistSquared(RightEdge, Point) <= 16.0)
+                            {
+                                ++RightEdgePixels;
+                            }
                             continue;
                         }
                         for (int32 Side = 0; Side < 4; ++Side)
@@ -856,6 +864,7 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                     }
                 }
                 TestTrue(TEXT("The selected tile carries its visible frame"), LiftedBorderPixels > 30);
+                TestTrue(TEXT("The lifted rightmost tile keeps its right border in view"), RightEdgePixels > 15);
                 TestEqual(TEXT("The flat grid leaves no frame pixels behind"), LeftBehindPixels, 0);
             }
             Tile->Theme = PreviousTheme;

@@ -119,6 +119,7 @@ struct FInventoryTileLift
     double Depth;
     FIntPoint Cell;
     bool bClipToGrid = false;
+    bool bClipToGridRows = false;
     TWeakObjectPtr<UTextureRenderTarget2D> Surface;
     FVector2D SurfaceOrigin = FVector2D::ZeroVector;
     FVector2D SurfaceExtent = FVector2D::ZeroVector;
@@ -3403,7 +3404,11 @@ private:
                     continue;
                 }
 
-                auto Placement = FocusedTilePlacement(Layout, Source, {X, Y},
+                // The standalone tile may lift past the sides of the grid. Only the
+                // scroll viewport's top and bottom can obscure its original bounds.
+                const FBox2D VisibleRows({Bounds.Min.X, Source.Min.Y}, {Bounds.Max.X, Source.Max.Y});
+                const auto& VisibleBounds = bSeparateFocus ? VisibleRows : Source;
+                auto Placement = FocusedTilePlacement(Layout, VisibleBounds, {X, Y},
                     FMath::SmoothStep(0.f, 1.f, Cell.FocusProgress));
                 if (bSeparateFocus)
                 {
@@ -3413,13 +3418,15 @@ private:
                     {
                         continue;
                     }
-                    const FVector2D Scale = Placement.Extent / Source.GetSize();
+                    const FVector2D Scale = Placement.Extent / VisibleRows.GetSize();
                     const FVector2D PixelSize = Bounds.GetSize() * Scale / Surface->ContentPixels;
+                    Placement.Source = Source;
                     Placement.Surface = Surface->Texture.Get();
-                    Placement.SurfaceOrigin = Placement.Origin + (Bounds.Min - Source.Min) * Scale
+                    Placement.SurfaceOrigin = Placement.Origin + (Bounds.Min - VisibleRows.Min) * Scale
                         - PixelSize * TileSurfacePaddingPixels;
                     Placement.SurfaceExtent = FVector2D(Surface->Texture->SizeX, Surface->Texture->SizeY) * PixelSize;
-                    Placement.bClipToGrid = Bounds.Min != Source.Min || Bounds.Max != Source.Max;
+                    Placement.bClipToGridRows = !FMath::IsNearlyEqual(Bounds.Min.Y, Source.Min.Y)
+                        || !FMath::IsNearlyEqual(Bounds.Max.Y, Source.Max.Y);
                 }
                 LiftedTiles.Add(MoveTemp(Placement));
             }
@@ -3483,14 +3490,28 @@ private:
         }
         for (const auto& Tile : LiftedTiles)
         {
-            if (Tile.bClipToGrid)
+            const bool bClip = Tile.bClipToGrid || Tile.bClipToGridRows;
+            if (bClip)
             {
+                double Left = 0.0;
+                double Right = Layout.MainExtent.X;
+                if (Tile.bClipToGridRows)
+                {
+                    // Extend the projected scroll boundary across the lifted surface.
+                    const auto GridX = [&](double SurfaceX)
+                    {
+                        const auto Projected = Layout.Left.Project({SurfaceX, Layout.MainOrigin.Y}, Tile.Depth);
+                        return Layout.Left.Unproject(Projected).X - Layout.MainOrigin.X;
+                    };
+                    Left = FMath::Min(Left, GridX(Tile.SurfaceOrigin.X));
+                    Right = FMath::Max(Right, GridX(Tile.SurfaceOrigin.X + Tile.SurfaceExtent.X));
+                }
                 const auto Point = [&](FVector2D Offset)
                 {
                     return Geometry.LocalToAbsolute(Layout.Left.Project(Layout.MainOrigin + Offset));
                 };
-                Elements.PushClip(FSlateClippingZone(Point({0.0, 0.0}), Point({Layout.MainExtent.X, 0.0}),
-                    Point({0.0, Layout.MainExtent.Y}), Point(Layout.MainExtent)));
+                Elements.PushClip(FSlateClippingZone(Point({Left, 0.0}), Point({Right, 0.0}),
+                    Point({Left, Layout.MainExtent.Y}), Point({Right, Layout.MainExtent.Y})));
             }
             const int32 DrawLayer = Tile.Cell == GridFocus ? Layer + 2 : Layer + 1;
             if (auto* Surface = Tile.Surface.Get())
@@ -3502,7 +3523,7 @@ private:
             {
                 DrawRegion(Tile.Source, Tile.Origin, Tile.Extent, Tile.Depth, DrawLayer);
             }
-            if (Tile.bClipToGrid)
+            if (bClip)
             {
                 Elements.PopClip();
             }
