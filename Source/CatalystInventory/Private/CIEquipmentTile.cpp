@@ -190,8 +190,8 @@ void UCIEquipmentTile::RefreshMarkers()
 void UCIEquipmentTile::PopulateAttributes(SHorizontalBox& Box, const TArray<FString>& MaximumAttributes,
     const FString& ExcludedAttribute)
 {
-    constexpr float MajorDiameter = 13.f;
-    constexpr float MinorDiameter = 11.f;
+    constexpr float MajorDiameter = 12.f;
+    constexpr float MinorDiameter = 10.f;
     const bool bCompactMinorMarkers = UsesSplitMarkerFooter();
     const auto Populate = [&](const TArray<FString>& Attributes, FStringView Type)
     {

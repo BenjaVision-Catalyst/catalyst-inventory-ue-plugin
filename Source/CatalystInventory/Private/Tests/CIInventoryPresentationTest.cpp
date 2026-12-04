@@ -536,8 +536,8 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
                 {
                     const auto CoreWidth = Attributes->GetChildren()->GetChildAt(0)->GetDesiredSize().X;
                     const auto MinorWidth = Attributes->GetChildren()->GetChildAt(1)->GetDesiredSize().X;
-                    TestEqual(TEXT("The major circle is 13 Slate units wide"), double(CoreWidth), 13.0);
-                    TestEqual(TEXT("The minor circle is 11 Slate units wide"), double(MinorWidth), 11.0);
+                    TestEqual(TEXT("The major circle is 12 Slate units wide"), double(CoreWidth), 12.0);
+                    TestEqual(TEXT("The minor circle is 10 Slate units wide"), double(MinorWidth), 10.0);
                 }
                 const auto ModPosition = Mods->GetPaintSpaceGeometry().GetAbsolutePosition();
                 const auto AttributePosition = Attributes->GetPaintSpaceGeometry().GetAbsolutePosition();
