@@ -98,7 +98,9 @@ def main():
     if args.play_in_editor:
         seed += '. CGEditorEquipGatewayFixture alternateChestItem'
     seed += '}'
-    seed_command = '' if args.inventory_snapshot else f"inventory replaceReadRows: {seed} forOwner: 'editor-ada'."
+    if args.play_in_editor:
+        seed += ' , CGEditorEquipGatewayFixture weaponRows'
+    seed_command = '' if args.inventory_snapshot else f"inventory replaceReadRows: ({seed}) forOwner: 'editor-ada'."
     connect.rpc(args, output, 'dispatch', f'''| run |
 run := CCNativeInteropRun new start: [
  {'' if args.serve else '| lease | lease := CCNativeMcpLease forRunningServers.'}
@@ -156,6 +158,9 @@ run := CCNativeInteropRun new start: [
    allRowsForOwner: 'editor-ada'.
  CRPlatform current writeConnectEvidence: (Dictionary new
    at: 'workerStopped' put: worker status = CRStatus stopped;
+   at: 'loadedWeapons' put: ((persisted select: [ :row |
+    (row isKindOf: CIInventoryEquipmentSummary) and: [row presentationKind = 'weapon' and: [row isEquippedEquipment]] ])
+     collect: [ :row | {{row itemIdentifier. row equippedSlotIdentifier}} ]);
    at: 'savedGearSets' put: (((CIInventorySnapshotStore at: {quote(snapshot)}) savedSetsForOwner: 'editor-ada') at: 'gear' ifAbsent: [#()]) size;
    at: 'loadedItem' put: (persisted ifEmpty: [nil] ifNotEmpty: [:rows | rows first itemIdentifier]);
    at: 'loadedSlot' put: (persisted ifEmpty: [nil] ifNotEmpty: [:rows | rows first equippedSlotIdentifier]);
@@ -214,8 +219,11 @@ run snapshot''')
         raise RuntimeError(f'Gear Runtime did not complete cleanly: {evidence}')
     if (evidence['loadedItem'], evidence['loadedSlot']) != ('pointman-owned-1', 'Chest'):
         raise RuntimeError(f'Snapshot reload did not show the committed Pointman equip: {evidence}')
-    if args.play_in_editor and evidence['savedGearSets']:
-        raise RuntimeError('The deleted Gear Set remained in the saved Inventory snapshot.')
+    if args.play_in_editor:
+        if sorted(evidence['loadedWeapons']) != [['primary-owned-1', 'MeleeWeapon'], ['sidearm-owned-1', 'RangedWeapon']]:
+            raise RuntimeError('The committed primary weapon and sidearm were missing after snapshot reload.')
+        if evidence['savedGearSets']:
+            raise RuntimeError('The deleted Gear Set remained in the saved Inventory snapshot.')
     if saved and saved.read_bytes() != settings_before:
         raise RuntimeError('The editor changed the saved Gateway profile during qualification.')
     print(f'Passed {tests[0]["fullTestPath"]}. Evidence: {output}')
