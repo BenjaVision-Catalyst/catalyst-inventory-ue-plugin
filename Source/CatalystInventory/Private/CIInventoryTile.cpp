@@ -27,7 +27,7 @@ UCIInventoryTileTheme::UCIInventoryTileTheme()
         {3, FLinearColor::FromSRGBColor(FColor(180, 65, 164))},
         {4, FLinearColor(0.85f, 0.58f, 0.08f)},
         {5, FLinearColor(0.02f, 0.24f, 0.10f)},
-        {6, FLinearColor(0.49f, 0.16f, 0.76f)}
+        {6, FLinearColor::FromSRGBColor(FColor(207, 83, 18))}
     };
     GroupLabelFont = FCoreStyle::GetDefaultFontStyle("Regular", 16);
     LabelFont = FCoreStyle::GetDefaultFontStyle("Regular", 14);

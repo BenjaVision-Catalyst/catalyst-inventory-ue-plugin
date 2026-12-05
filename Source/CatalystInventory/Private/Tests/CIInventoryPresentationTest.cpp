@@ -510,6 +510,10 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
         TestTrue(TEXT("Superior uses a purple band"), Superior.R > Superior.G && Superior.B > Superior.G);
         TestTrue(TEXT("Classified uses a distinct green band"), Classified.G > Classified.R && Classified.G > Classified.B
             && Classified.G < Standard.G);
+        const auto HighEnd = Palette.FindRef(4);
+        const auto Exotic = Palette.FindRef(6);
+        TestTrue(TEXT("Exotic uses a deep orange band distinct from High-End"),
+            Exotic.R > Exotic.G && Exotic.G > Exotic.B && Exotic.G < HighEnd.G && Exotic.R > 2.f * Exotic.G);
 
         TStrongObjectPtr<UCIInspectorIdentityTile> IdentityTile(NewObject<UCIInspectorIdentityTile>());
         IdentityTile->InitializeFrom(*SummaryTile, FCFMagritteBinding::Find(IdentityGraph, PackId));
