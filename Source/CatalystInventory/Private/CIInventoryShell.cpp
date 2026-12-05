@@ -3829,9 +3829,11 @@ private:
                     {
                         Text->pop_back();
                     }
-                    if (const auto Percent = CIInventoryRowData::Number(Data); Percent && *Percent >= 0.0 && *Percent <= 100.0)
+                    const auto Maximum = CIInventoryRowData::Number(Row->property("metadata:ciHandlingMaximum"));
+                    const double Scale = Maximum.Get(100.0); // Older profiles sent a percentage.
+                    if (const auto Value = CIInventoryRowData::Number(Data); Value && Scale > 0.0 && *Value >= 0.0 && *Value <= Scale)
                     {
-                        *Meter = *Percent / 100.0;
+                        *Meter = *Value / Scale;
                     }
                 }
             }
@@ -3854,7 +3856,7 @@ private:
                     + SVerticalBox::Slot().AutoHeight()[InspectorText(Label, Theme->LabelFont)]
                     + SVerticalBox::Slot().AutoHeight()
                     [
-                        SNew(SCIInspectorLines)
+                        SNew(SCIInspectorLines).Tag(TEXT("InventoryWeaponHandlingMeter"))
                         .Tracks(TArray<TArray<FVector2D>>{{{0.0, .1}, {0.0, .8}, {1.0, .8}, {1.0, .1}}})
                         .Stroke(*Fill > 0.0 ? TArray<FVector2D>{{0.0, .8}, {*Fill, .8}, {*Fill, .4}} : TArray<FVector2D>{})
                         .Tint(Theme->TextTint)

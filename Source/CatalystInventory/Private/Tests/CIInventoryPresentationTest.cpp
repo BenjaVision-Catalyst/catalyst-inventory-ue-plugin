@@ -728,6 +728,14 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
     FalloffDescription->children.back() = LastKnot;
     FalloffModel.description = FalloffDescription;
 
+    auto& HandlingModel = InspectableGraph->objects.at("item:pathfinder-carbine:inspector:meters");
+    auto HandlingDescription = std::make_shared<magritte::Description>(*HandlingModel.description);
+    auto AccuracyField = std::make_shared<magritte::Description>(*HandlingDescription->children.front());
+    AccuracyField->properties["metadata:ciHandlingMaximum"] = magritte::Value(std::int64_t(1));
+    HandlingModel.values[AccuracyField->id] = magritte::Value(.734);
+    HandlingDescription->children.front() = AccuracyField;
+    HandlingModel.description = HandlingDescription;
+
     const auto User = FCFMagritteBinding::Find(InspectableGraph, OriginalUser->ObjectId());
     const auto Inventory = User->Follow("profile")->Follow("inventory");
     const auto Gear = Inventory->Follow("gear");
@@ -772,7 +780,7 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
 
     const char* Damage[] = {"52.8", "34.0", "28.0"};
     const int32 AttachmentCount[] = {0, 2, 3};
-    const int64 Accuracy[] = {0, 72, 82};
+    const double Accuracy[] = {0.0, 72.0, .734};
     const int64 DamageRollFill[] = {666667, 416667, 800000};
     const auto ReadMeterFill = [](const magritte::Description& Field)
     {
@@ -830,8 +838,8 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
         if (Handling && !Handling->Describe().children.empty())
         {
             const auto Value = Handling->Read(*Handling->Describe().children.front());
-            const auto* Amount = std::get_if<std::int64_t>(&Value.data);
-            TestTrue(TEXT("Handling is a numeric value suitable for a meter"), Amount && *Amount == Accuracy[Index]);
+            TestEqual(TEXT("Handling is a numeric value suitable for a meter"),
+                CIInventoryRowData::Number(Value).Get(-1.0), Accuracy[Index]);
         }
     }
     for (const auto& Card : Gear->Related("equippedGear", 6))
@@ -947,6 +955,27 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                         TestTrue(FString::Printf(TEXT("The handling card contains %s"), Label), ContainsText(Card, Label));
                     }
                     CheckFalloffPlot(Card, true);
+                    TestFalse(TEXT("The handling meters have no numeric score labels"),
+                        ContainsText(Card, TEXT("73")) || ContainsText(Card, TEXT("100")));
+                    const auto AccuracyMeter = FindTag(Card, TEXT("InventoryWeaponHandlingMeter"));
+                    if (TestTrue(TEXT("The accuracy bar is rendered"), AccuracyMeter.IsValid()))
+                    {
+                        const auto& MeterGeometry = AccuracyMeter->GetPaintSpaceGeometry();
+                        const double FillWidth = (MeterGeometry.GetLocalSize().X - 2.0) * .734;
+                        const auto Start = MeterGeometry.LocalToAbsolute({1.0, 5.0});
+                        const auto End = MeterGeometry.LocalToAbsolute({1.0 + FillWidth, 5.0});
+                        bool bUsesFullPrecision = false;
+                        for (int32 Index = 0; Index < Shell->GetInspectorStrokeCountForTest(); ++Index)
+                        {
+                            const auto Stroke = Shell->GetInspectorStrokeForTest(Index);
+                            if (Stroke.Num() == 3 && Stroke[0].Equals(Start, .02) && Stroke[1].Equals(End, .02))
+                            {
+                                bUsesFullPrecision = true;
+                                break;
+                            }
+                        }
+                        TestTrue(TEXT("The accuracy bar uses the unrounded rating"), bUsesFullPrecision);
+                    }
                 }
                 TestFalse(TEXT("The inspector has no separate falloff heading"),
                     ContainsText(Inspector.ToSharedRef(), TEXT("Damage Falloff")));
