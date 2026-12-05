@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Blueprint/WidgetTree.h"
 #include "CIEquipmentTile.h"
+#include "CIGearRow.h"
 #include "CIInspectorIdentityTile.h"
 #include "CIInventoryModel.h"
 #include "../CIInventorySavedSetRows.h"
@@ -493,10 +494,22 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
         Pack.description = Description;
         Pack.values[Category->id] = magritte::Value("Backpack");
         Pack.values["inspectorArmour"] = magritte::Value(std::int64_t(150000));
+        Pack.values["tierId"] = magritte::Value(std::int64_t(2));
         auto SummaryGraph = std::make_shared<magritte::Graph>(*IdentityGraph);
         SummaryGraph->objects.at(PackId).values.erase("inspectorArmour");
         TStrongObjectPtr<UCIEquipmentTile> SummaryTile(NewObject<UCIEquipmentTile>());
         SummaryTile->BindItem(FCFMagritteBinding::Find(SummaryGraph, PackId).GetValue());
+        TestEqual(TEXT("The backpack binds the server's Specialized tier unchanged"), SummaryTile->TierId, 2);
+        const auto& Palette = GetDefault<UCIGearRowTheme>()->TierColors;
+        const auto Standard = Palette.FindRef(1);
+        const auto Specialized = Palette.FindRef(SummaryTile->TierId);
+        const auto Superior = Palette.FindRef(3);
+        const auto Classified = Palette.FindRef(5);
+        TestTrue(TEXT("Standard uses a lime band"), Standard.G > Standard.R && Standard.R > Standard.B);
+        TestTrue(TEXT("The Specialized backpack uses a blue band"), Specialized.B > Specialized.G && Specialized.G > Specialized.R);
+        TestTrue(TEXT("Superior uses a purple band"), Superior.R > Superior.G && Superior.B > Superior.G);
+        TestTrue(TEXT("Classified uses a distinct green band"), Classified.G > Classified.R && Classified.G > Classified.B
+            && Classified.G < Standard.G);
 
         TStrongObjectPtr<UCIInspectorIdentityTile> IdentityTile(NewObject<UCIInspectorIdentityTile>());
         IdentityTile->InitializeFrom(*SummaryTile, FCFMagritteBinding::Find(IdentityGraph, PackId));

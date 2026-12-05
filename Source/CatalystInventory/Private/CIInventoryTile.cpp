@@ -22,9 +22,9 @@ UCIInventoryTileTheme::UCIInventoryTileTheme()
     Style.BackdropBlur = 24.f;
     Style.Border = FLinearColor(1.f, 1.f, 1.f, .15f);
     TierColors = {
-        {1, FLinearColor(0.50f, 0.50f, 0.50f)},
-        {2, FLinearColor(0.12f, 0.68f, 0.22f)},
-        {3, FLinearColor(0.10f, 0.38f, 0.90f)},
+        {1, FLinearColor::FromSRGBColor(FColor(131, 201, 46))},
+        {2, FLinearColor(0.10f, 0.38f, 0.90f)},
+        {3, FLinearColor::FromSRGBColor(FColor(180, 65, 164))},
         {4, FLinearColor(0.85f, 0.58f, 0.08f)},
         {5, FLinearColor(0.02f, 0.24f, 0.10f)},
         {6, FLinearColor(0.49f, 0.16f, 0.76f)}
