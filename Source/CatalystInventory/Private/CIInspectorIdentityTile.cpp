@@ -31,7 +31,9 @@ TSharedRef<SWidget> UCIInspectorIdentityTile::BuildInventoryContent()
         return SNew(STextBlock).Text(Value).Font(Font).ColorAndOpacity(FSlateColor(Style.TextTint)).AutoWrapText(bWrap);
     };
     auto Identity = SNew(SVerticalBox).Tag(TEXT("InventoryInspectorIdentity"));
-    Identity->AddSlot().AutoHeight()[Text(Label, Style.InspectorTitleFont)];
+    auto TitleFont = Style.InspectorTitleFont;
+    TitleFont.Size = Style.GroupLabelFont.Size;
+    Identity->AddSlot().AutoHeight()[Text(Label, TitleFont)];
 
     FText Manufacturer, Detail, ConsumableIcon;
     if (const auto& Item = GetInspectorItem())

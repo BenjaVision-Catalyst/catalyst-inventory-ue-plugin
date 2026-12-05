@@ -506,7 +506,9 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
         {
             auto* Lines = Identity->GetChildren();
             const auto Title = StaticCastSharedRef<STextBlock>(Lines->GetChildAt(0));
-            TestEqual(TEXT("The identity title uses the smaller font"), Title->GetFont().Size, 20.f);
+            const auto Brand = StaticCastSharedRef<STextBlock>(Lines->GetChildAt(1));
+            TestEqual(TEXT("The identity title matches the brand label size"), Title->GetFont().Size, Brand->GetFont().Size);
+            TestEqual(TEXT("The identity title is bold"), Title->GetFont().TypefaceFontName, FName(TEXT("Bold")));
             TestTrue(TEXT("The name is taken from the selected item"), Title->GetText().EqualTo(SummaryTile->GetItemLabel()));
             TestTrue(TEXT("The third line shows the paged armor value"), ContainsText(Lines->GetChildAt(2), TEXT("150K Armor")));
             TestFalse(TEXT("The gear identity omits the item type"), ContainsText(Identity.ToSharedRef(), TEXT("Backpack")));
