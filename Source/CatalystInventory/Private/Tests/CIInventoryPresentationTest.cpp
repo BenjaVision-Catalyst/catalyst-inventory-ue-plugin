@@ -874,6 +874,40 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
         TestEqual(TEXT("Draw three attribute and handling meters, two plot rules, and one curve"),
             Shell->GetInspectorStrokeCountForTest(), 9);
 
+        const auto CheckFalloffPlot = [&](const TSharedRef<SWidget>& Card, bool bFallsOff)
+        {
+            const auto Plot = FindTag(Card, TEXT("InventoryDamageFalloffPlot"));
+            if (!TestTrue(TEXT("The handling card has a falloff plot"), Plot.IsValid()))
+            {
+                return;
+            }
+            const auto Chart = Plot.ToSharedRef();
+            TestFalse(TEXT("The falloff plot has no percentage labels"),
+                ContainsText(Chart, FText::AsPercent(0.0).ToString()) || ContainsText(Chart, FText::AsPercent(1.0).ToString()));
+            const auto& ChartGeometry = Chart->GetPaintSpaceGeometry();
+            const FVector2D Size(ChartGeometry.GetLocalSize());
+            const FVector2D Start = ChartGeometry.LocalToAbsolute({1.0, 1.0});
+            const FVector2D TopRight = ChartGeometry.LocalToAbsolute({Size.X - 1.0, 1.0});
+            for (int32 Index = 0; Index < Shell->GetInspectorStrokeCountForTest(); ++Index)
+            {
+                const auto Stroke = Shell->GetInspectorStrokeForTest(Index);
+                if (Stroke.Num() == 4 && Stroke[0].Equals(Start, .01) && FMath::IsNearlyEqual(Stroke.Last().X, TopRight.X, .01))
+                {
+                    const auto End = ChartGeometry.LocalToAbsolute({Size.X - 1.0, bFallsOff ? 39.0 : 1.0});
+                    TestTrue(TEXT("The full-width curve ends at the expected height"), Stroke.Last().Equals(End, .01));
+                    if (!bFallsOff)
+                    {
+                        for (const FVector2D& Point : Stroke)
+                        {
+                            TestTrue(TEXT("Full damage stays flat"), FMath::IsNearlyEqual(Point.Y, Start.Y, .01));
+                        }
+                    }
+                    return;
+                }
+            }
+            AddError(TEXT("The falloff stroke does not span the full plot width."));
+        };
+
         if (auto* Tile = const_cast<UCIInventoryTile*>(Shell->GetFocusedTileForTest()))
         {
             auto* PreviousTheme = Tile->Theme.Get();
@@ -908,10 +942,11 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                 {
                     const auto Card = Handling.ToSharedRef();
                     for (const TCHAR* Label : {TEXT("Weapon Handling"), TEXT("Accuracy"), TEXT("Stability"),
-                        TEXT("Reload Time:"), TEXT("1.7s"), TEXT("Damage Drop Off"), TEXT("0"), TEXT("100.5m"), TEXT("100%"), TEXT("0%")})
+                        TEXT("Reload Time:"), TEXT("1.7s"), TEXT("Damage Drop Off"), TEXT("0"), TEXT("100.5m")})
                     {
                         TestTrue(FString::Printf(TEXT("The handling card contains %s"), Label), ContainsText(Card, Label));
                     }
+                    CheckFalloffPlot(Card, true);
                 }
                 TestFalse(TEXT("The inspector has no separate falloff heading"),
                     ContainsText(Inspector.ToSharedRef(), TEXT("Damage Falloff")));
@@ -1019,7 +1054,7 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             if (Field->id == RelayInspectorId + ":stats:section")
             {
                 auto LegacyStats = std::make_shared<magritte::Description>(*Field);
-                LegacyStats->properties["metadata:ciFalloff"] = magritte::Value("0:100,18:100,40:55,60:55");
+                LegacyStats->properties["metadata:ciFalloff"] = magritte::Value("0:100,18:100,40:100,60:100");
                 Field = LegacyStats;
             }
         }
@@ -1067,6 +1102,7 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             const auto Card = SidearmHandling.ToSharedRef();
             TestTrue(TEXT("Plot falloff metadata alongside reload time"), ContainsText(Card, TEXT("60m"))
                 && ContainsText(Card, TEXT("Damage Drop Off")) && ContainsText(Card, TEXT("Reload Time:")));
+            CheckFalloffPlot(Card, false);
             TestFalse(TEXT("Weapons without handling meters do not invent their values"),
                 ContainsText(Card, TEXT("Accuracy")) || ContainsText(Card, TEXT("Stability")));
         }

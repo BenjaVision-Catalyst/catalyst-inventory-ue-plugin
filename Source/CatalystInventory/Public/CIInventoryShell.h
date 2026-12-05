@@ -98,6 +98,7 @@ public:
     int32 GetResourceReflowTileCountForTest() const;
     FVector GetInspectorScrollStateForTest(FVector2D ViewSize) const;
     int32 GetInspectorStrokeCountForTest() const;
+    TArray<FVector2D> GetInspectorStrokeForTest(int32 Index) const;
     TPair<bool, int32> GetInspectorScrollbarStateForTest() const;
 #endif
     /** Bind Create or Equip for the selected row. An unbound action is disabled. */

@@ -814,6 +814,10 @@ public:
 
 #if WITH_DEV_AUTOMATION_TESTS
     int32 GetInspectorStrokeCount() const { return InspectorStrokes.Num(); }
+    TArray<FVector2D> GetInspectorStroke(int32 Index) const
+    {
+        return InspectorStrokes.IsValidIndex(Index) ? InspectorStrokes[Index].Points : TArray<FVector2D>{};
+    }
     bool OpenPagedPickerForTest(const FCFMagritteBinding& Slot)
     {
         for (int32 Row = 0; Row < NavigationRows.Num(); ++Row)
@@ -3730,11 +3734,13 @@ private:
         const auto MaxDistance = Label(FText::Format(NSLOCTEXT("Inventory", "FalloffMetres", "{0}m"),
             FText::AsNumber(Points.Last().X, &MetreFormat)));
         const double LongestRange = Points.Last().X;
+        // Show the full drop to the damage floor. Constant curves retain their height.
+        const double DamageFloor = Points.Last().Y < Points[0].Y ? Points.Last().Y : 0.0;
         for (auto& Point : Points)
         {
-            Point = {Point.X / LongestRange, 1.0 - Point.Y / 100.0};
+            Point = {Point.X / LongestRange, (100.0 - Point.Y) / (100.0 - DamageFloor)};
         }
-        auto Plot = SNew(SVerticalBox)
+        return SNew(SVerticalBox).Tag(TEXT("InventoryDamageFalloffPlot"))
             + SVerticalBox::Slot().AutoHeight()
             [
                 SNew(SCIInspectorLines)
@@ -3750,18 +3756,6 @@ private:
                 + SHorizontalBox::Slot().FillWidth(1.f)[Label(FText::AsNumber(0))]
                 + SHorizontalBox::Slot().AutoWidth()[MaxDistance]
             ];
-        return SNew(SHorizontalBox).Tag(TEXT("InventoryDamageFalloffPlot"))
-            + SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 4.f, 0.f)
-            [
-                SNew(SBox).HeightOverride(40.f)
-                [
-                    SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[Label(FText::AsPercent(1.0))]
-                    + SVerticalBox::Slot().FillHeight(1.f)[SNullWidget::NullWidget]
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[Label(FText::AsPercent(0.0))]
-                ]
-            ]
-            + SHorizontalBox::Slot().FillWidth(1.f)[Plot];
     }
 
     static FText FormatInspectorReload(magritte::Value Data)
@@ -5205,6 +5199,11 @@ TSharedPtr<SWidget> UCIInventoryShell::GetInspectorWidgetForTest() const
 int32 UCIInventoryShell::GetInspectorStrokeCountForTest() const
 {
     return Shell ? Shell->GetInspectorStrokeCount() : 0;
+}
+
+TArray<FVector2D> UCIInventoryShell::GetInspectorStrokeForTest(int32 Index) const
+{
+    return Shell ? Shell->GetInspectorStroke(Index) : TArray<FVector2D>{};
 }
 
 TPair<bool, int32> UCIInventoryShell::GetInspectorScrollbarStateForTest() const
