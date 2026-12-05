@@ -719,6 +719,15 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
     StatsModel->second.values[Headshot->id] = magritte::Value("100%");
     StatsDescription->children.push_back(Headshot);
     StatsModel->second.description = StatsDescription;
+
+    auto& FalloffModel = InspectableGraph->objects.at("item:pathfinder-carbine:inspector:falloff");
+    auto FalloffDescription = std::make_shared<magritte::Description>(*FalloffModel.description);
+    auto LastKnot = std::make_shared<magritte::Description>(*FalloffDescription->children.back());
+    LastKnot->properties["metadata:ciDistanceMetres"] = magritte::Value(100.5);
+    FalloffModel.values[LastKnot->id] = magritte::Value(64.5);
+    FalloffDescription->children.back() = LastKnot;
+    FalloffModel.description = FalloffDescription;
+
     const auto User = FCFMagritteBinding::Find(InspectableGraph, OriginalUser->ObjectId());
     const auto Inventory = User->Follow("profile")->Follow("inventory");
     const auto Gear = Inventory->Follow("gear");
@@ -789,17 +798,14 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             const auto& Curve = Falloff->Describe().children;
             const auto ReadDistance = [](const magritte::Description& Field)
             {
-                const auto Value = Field.property("metadata:ciDistanceMetres");
-                const auto* Metres = std::get_if<std::int64_t>(&Value.data);
-                return Metres ? *Metres : std::int64_t(-1);
+                return CIInventoryRowData::Number(Field.property("metadata:ciDistanceMetres")).Get(-1.0);
             };
             TestEqual(TEXT("Full damage extends to this weapon's optimal range"),
-                ReadDistance(*Curve[1]), std::int64_t(Index == 1 ? 18 : 32));
+                ReadDistance(*Curve[1]), Index == 1 ? 18.0 : 32.0);
             TestEqual(TEXT("The curve ends at the weapon's longest plotted range"),
-                ReadDistance(*Curve.back()), std::int64_t(Index == 1 ? 60 : 100));
-            const auto Value = Falloff->Read(*Curve.back());
-            const auto* Retained = std::get_if<std::int64_t>(&Value.data);
-            TestTrue(TEXT("The curve shows the catalog's retained damage"), Retained && *Retained == (Index == 1 ? 55 : 65));
+                ReadDistance(*Curve.back()), Index == 1 ? 60.0 : 100.5);
+            const auto Retained = CIInventoryRowData::Number(Falloff->Read(*Curve.back()));
+            TestTrue(TEXT("The curve shows the catalog's retained damage"), Retained && *Retained == (Index == 1 ? 55.0 : 64.5));
         }
         const auto Attachments = Inspector->Follow(Inspector->ObjectId() + ":slots:section");
         if (TestTrue(TEXT("The owned weapon exposes its core roll"), Core && !Core->Describe().children.empty()))
@@ -902,7 +908,7 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                 {
                     const auto Card = Handling.ToSharedRef();
                     for (const TCHAR* Label : {TEXT("Weapon Handling"), TEXT("Accuracy"), TEXT("Stability"),
-                        TEXT("Reload Time:"), TEXT("1.7s"), TEXT("Damage Drop Off"), TEXT("0"), TEXT("100m")})
+                        TEXT("Reload Time:"), TEXT("1.7s"), TEXT("Damage Drop Off"), TEXT("0"), TEXT("100.5m"), TEXT("100%"), TEXT("0%")})
                     {
                         TestTrue(FString::Printf(TEXT("The handling card contains %s"), Label), ContainsText(Card, Label));
                     }

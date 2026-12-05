@@ -45,6 +45,7 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/SLeafWidget.h"
+#include "Widgets/SNullWidget.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/SWindow.h"
@@ -3668,10 +3669,8 @@ private:
             {
                 continue;
             }
-            const auto Distance = Row->property("metadata:ciDistanceMetres");
-            const auto Damage = Section.Read(*Row);
-            const auto* Metres = std::get_if<std::int64_t>(&Distance.data);
-            const auto* Percent = std::get_if<std::int64_t>(&Damage.data);
+            const auto Metres = CIInventoryRowData::Number(Row->property("metadata:ciDistanceMetres"));
+            const auto Percent = CIInventoryRowData::Number(Section.Read(*Row));
             if (!Metres || !Percent || *Metres < 0 || *Percent < 0 || *Percent > 100
                 || (!Points.IsEmpty() && (*Metres <= Points.Last().X || *Percent > Points.Last().Y)))
             {
@@ -3726,16 +3725,16 @@ private:
 
         const auto* Theme = InventoryTheme.Get();
         const auto Label = [&](const FText& Text) { return InspectorText(Text, Theme->LabelFont); };
+        FNumberFormattingOptions MetreFormat;
+        MetreFormat.SetMaximumFractionalDigits(1);
         const auto MaxDistance = Label(FText::Format(NSLOCTEXT("Inventory", "FalloffMetres", "{0}m"),
-            FText::AsNumber(int64(Points.Last().X))));
+            FText::AsNumber(Points.Last().X, &MetreFormat)));
         const double LongestRange = Points.Last().X;
-        const double InitialDamage = Points[0].Y;
-        const double DamageDrop = InitialDamage - Points.Last().Y;
         for (auto& Point : Points)
         {
-            Point = {Point.X / LongestRange, DamageDrop > 0.0 ? (InitialDamage - Point.Y) / DamageDrop : 0.0};
+            Point = {Point.X / LongestRange, 1.0 - Point.Y / 100.0};
         }
-        return SNew(SVerticalBox)
+        auto Plot = SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()
             [
                 SNew(SCIInspectorLines)
@@ -3751,6 +3750,18 @@ private:
                 + SHorizontalBox::Slot().FillWidth(1.f)[Label(FText::AsNumber(0))]
                 + SHorizontalBox::Slot().AutoWidth()[MaxDistance]
             ];
+        return SNew(SHorizontalBox).Tag(TEXT("InventoryDamageFalloffPlot"))
+            + SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 4.f, 0.f)
+            [
+                SNew(SBox).HeightOverride(40.f)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[Label(FText::AsPercent(1.0))]
+                    + SVerticalBox::Slot().FillHeight(1.f)[SNullWidget::NullWidget]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)[Label(FText::AsPercent(0.0))]
+                ]
+            ]
+            + SHorizontalBox::Slot().FillWidth(1.f)[Plot];
     }
 
     static FText FormatInspectorReload(magritte::Value Data)
