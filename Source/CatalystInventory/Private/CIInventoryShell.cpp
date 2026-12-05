@@ -3893,20 +3893,8 @@ private:
             [InspectorText(NSLOCTEXT("Inventory", "WeaponDamageDropOff", "Damage Drop Off"), Theme->LabelFont)];
             Body->AddSlot().AutoHeight()[Plot.ToSharedRef()];
         }
-        auto HeadingFont = Theme->InspectorTitleFont;
-        HeadingFont.Size = Theme->GroupLabelFont.Size;
-        return SNew(SBorder).Tag(TEXT("InventoryWeaponHandling")).BorderImage(&InspectorBrush).Padding(0.f)
-        [
-            SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()
-            [
-                SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-                .BorderBackgroundColor(FLinearColor(1.f, 1.f, 1.f, .06f)).Padding(FMargin(8.f, 4.f))
-                [InspectorText(NSLOCTEXT("Inventory", "WeaponHandlingHeading", "Weapon Handling"), HeadingFont)]
-            ]
-            + SVerticalBox::Slot().AutoHeight().Padding(8.f)
-            [Body]
-        ];
+        return SNew(SBorder).Tag(TEXT("InventoryWeaponHandling")).BorderImage(&InspectorBrush).Padding(8.f)
+        [Body];
     }
 
     TSharedRef<SWidget> BuildInspectorStatsGrid(const FCFMagritteBinding& Section) const
@@ -4264,7 +4252,8 @@ private:
                             }
                             if ((bCoreStats || bHandlingSection) && HandlingCard)
                             {
-                                Content->AddSlot().AutoHeight().Padding(0.f, 6.f, 0.f, 0.f)[HandlingCard.ToSharedRef()];
+                                AddInspectorHeading(*Content, NSLOCTEXT("Inventory", "WeaponHandlingHeading", "Weapon Handling"));
+                                Content->AddSlot().AutoHeight()[HandlingCard.ToSharedRef()];
                                 HandlingCard.Reset();
                             }
                         }

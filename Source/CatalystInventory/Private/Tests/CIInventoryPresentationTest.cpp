@@ -949,7 +949,23 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                 if (TestTrue(TEXT("The carbine renders a Weapon Handling card"), Handling.IsValid()))
                 {
                     const auto Card = Handling.ToSharedRef();
-                    for (const TCHAR* Label : {TEXT("Weapon Handling"), TEXT("Accuracy"), TEXT("Stability"),
+                    const auto Parent = Card->GetParentWidget();
+                    bool bHeadingPrecedesCard = false;
+                    if (Parent)
+                    {
+                        auto* Children = Parent->GetChildren();
+                        for (int32 Index = 1; Index < Children->Num(); ++Index)
+                        {
+                            if (Children->GetChildAt(Index) == Card)
+                            {
+                                bHeadingPrecedesCard = ContainsText(Children->GetChildAt(Index - 1), TEXT("Weapon Handling"));
+                                break;
+                            }
+                        }
+                    }
+                    TestTrue(TEXT("Weapon Handling has a group heading immediately above its card"), bHeadingPrecedesCard);
+                    TestFalse(TEXT("The card body has no duplicate heading"), ContainsText(Card, TEXT("Weapon Handling")));
+                    for (const TCHAR* Label : {TEXT("Accuracy"), TEXT("Stability"),
                         TEXT("Reload Time:"), TEXT("1.7s"), TEXT("Damage Drop Off"), TEXT("0"), TEXT("100.5m")})
                     {
                         TestTrue(FString::Printf(TEXT("The handling card contains %s"), Label), ContainsText(Card, Label));
