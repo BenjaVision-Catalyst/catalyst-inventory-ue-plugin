@@ -274,7 +274,7 @@ TSharedRef<SWidget> UCIEquipmentRow::BuildRow(const TSharedRef<SWidget>& Thumbna
             + SVerticalBox::Slot().FillHeight(1.f).Padding(Style.ContentInset, 0.f)
             [
                 SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().FillWidth(3.f).VAlign(VAlign_Center)
+                + SHorizontalBox::Slot().FillWidth(Style.DetailsFillWeight).VAlign(VAlign_Center)
                 [Details]
                 + SHorizontalBox::Slot().FillWidth(1.5f).VAlign(VAlign_Center)
                 [

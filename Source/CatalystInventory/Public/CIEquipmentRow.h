@@ -27,6 +27,9 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Row")
     float ContentInset = 12.f;
 
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Row", meta = (ClampMin = "0.0"))
+    float DetailsFillWeight = 3.f;
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Row")
     float TalentAreaWidth = 68.f;
 

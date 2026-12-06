@@ -1261,6 +1261,10 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
         LegacyInspector.description = LegacyDescription;
         LegacyInspector.values.erase(RelayInspectorId + ":meters:section");
         LegacyInspector.values.erase(RelayInspectorId + ":falloff:section");
+        auto& LargeStats = LegacyGraph->objects.at(RelayInspectorId + ":stats").values;
+        LargeStats[RelayInspectorId + ":stats:1"] = magritte::Value("103000");
+        LargeStats[RelayInspectorId + ":stats:2"] = magritte::Value("1250 RPM");
+        LargeStats[RelayInspectorId + ":stats:3"] = magritte::Value("1000 rounds");
         const auto LegacySidearm = FCFMagritteBinding::Find(LegacyGraph, Weapons[1].ObjectId());
 
         const auto ClassifiedPack = Gear->Related("equippedGear", 6)[1];
@@ -1300,6 +1304,40 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             TestTrue(TEXT("Moving the equipped item preserves the alternatives' order"),
                 ContainsText(FirstAlternative, TEXT("Relay Sidearm"))
                 && ContainsText(SecondAlternative, TEXT("Classified Backpack")));
+            const auto Stats = FindTag(FirstAlternative, TEXT("InventoryWeaponRowStats"));
+            if (TestTrue(TEXT("The comparison row shows all three stats"), Stats && Stats->GetChildren()->Num() == 3))
+            {
+                const auto Details = Stats->GetParentWidget()->GetParentWidget();
+                const auto Footer = Details->GetParentWidget();
+                const auto& FooterGeometry = Footer->GetPaintSpaceGeometry();
+                const auto& IndicatorsGeometry = Footer->GetChildren()->GetChildAt(1)->GetPaintSpaceGeometry();
+                const double FooterRight = FooterGeometry.LocalToAbsolute(FooterGeometry.GetLocalSize()).X;
+                const double IndicatorsRight = IndicatorsGeometry.LocalToAbsolute(IndicatorsGeometry.GetLocalSize()).X;
+                TestTrue(TEXT("The comparison footer keeps its indicators within the card"),
+                    IndicatorsRight <= FooterRight + .1);
+                const float DetailsScale = Details->GetPaintSpaceGeometry().GetAccumulatedLayoutTransform().GetScale();
+                const FString Displays[] = {TEXT("103k"), FText::AsNumber(1250).ToString(), FText::AsNumber(1000).ToString()};
+                for (int32 Index = 0; Index < UE_ARRAY_COUNT(Displays); ++Index)
+                {
+                    const auto Column = Stats->GetChildren()->GetChildAt(Index);
+                    const auto Value = FindTag(Column, TEXT("InventoryWeaponRowStatValue"));
+                    if (TestTrue(TEXT("Each stat shows a large value with its comparison arrow"),
+                        Value && ContainsText(Column, Displays[Index]) && ContainsText(Column, TEXT("▲"))))
+                    {
+                        const float ValueScale = Value->GetPaintSpaceGeometry().GetAccumulatedLayoutTransform().GetScale();
+                        TestTrue(FString::Printf(TEXT("%s keeps its theme size (scale %.3f of %.3f)"),
+                            *Displays[Index], ValueScale, DetailsScale),
+                            DetailsScale > 0.f && FMath::IsNearlyEqual(ValueScale, DetailsScale, .001f));
+                        if (Index == 1)
+                        {
+                            const auto Text = StaticCastSharedPtr<STextBlock>(Value);
+                            const auto FontMeasure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+                            TestTrue(TEXT("A compact value such as 12.5k fits alongside the comparison arrow"),
+                                FontMeasure->Measure(TEXT("12.5k"), Text->GetFont()).X <= Text->GetDesiredSize().X);
+                        }
+                    }
+                }
+            }
             const auto Top = [](const SWidget& Row) { return Row.GetPaintSpaceGeometry().GetAbsolutePosition().Y; };
             const auto Height = [](const SWidget& Row)
             {

@@ -278,6 +278,7 @@ void UCIWeaponToolRow::RefreshStats()
             Tint = bHigher ? Style.HigherValue : Style.LowerValue;
             Direction = bHigher ? LOCTEXT("Higher", "▲") : LOCTEXT("Lower", "▼");
         }
+        constexpr float ComparisonWidth = 12.f;
         StatWidgets->AddSlot().AutoWidth()
         [
             SNew(SBox).WidthOverride(Style.StatWidth)
@@ -286,18 +287,19 @@ void UCIWeaponToolRow::RefreshStats()
                 .HAlign(HAlign_Center)
                 [
                     SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 0.f, 0.f, -2.f)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 0.f, ComparisonWidth, -2.f)
                     [SNew(STextBlock).Text(Stat.Label.ToUpper()).Font(Style.StatLabelFont).ColorAndOpacity(Style.TextTint)]
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
                     [
                         SNew(SHorizontalBox)
                         + SHorizontalBox::Slot().AutoWidth()
-                        [SNew(SBox).WidthOverride(12.f)]
-                        + SHorizontalBox::Slot().AutoWidth()
-                        [SNew(STextBlock).Text(Display).Font(Style.CountFont).ColorAndOpacity(FLinearColor::White)]
+                        [
+                            SNew(STextBlock).Tag(TEXT("InventoryWeaponRowStatValue"))
+                            .Text(Display).Font(Style.CountFont).ColorAndOpacity(FLinearColor::White)
+                        ]
                         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                         [
-                            SNew(SBox).WidthOverride(12.f).HAlign(HAlign_Right)
+                            SNew(SBox).WidthOverride(ComparisonWidth).HAlign(HAlign_Right)
                             [SNew(STextBlock).Text(Direction).Font(Style.StatLabelFont).ColorAndOpacity(Tint)]
                         ]
                     ]
