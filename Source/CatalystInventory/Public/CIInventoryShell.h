@@ -39,6 +39,7 @@ public:
     void CloseSavedSetOptions();
     void SetCloseAction(FSimpleDelegate Action);
     void SetPagedSources(TFunction<void(bool)> Resources, FCIInventoryInspectorSource Inspector);
+    void SetInventoryProfile(const TOptional<FCFMagritteBinding>& Profile);
     void RefreshGridNavigation();
     void SetSlotPickerSource(FCIInventorySlotPickerSource Source);
     bool HasResourceInteraction() const;
@@ -139,6 +140,7 @@ private:
     FCIInventorySlotPickerSource SlotPickerSource;
     TFunction<void(bool)> RequestResourcePage;
     FCIInventoryInspectorSource InspectorSource;
+    TOptional<FCFMagritteBinding> InventoryProfile;
     FCIInventoryResourceActions ResourceActions;
     bool bConfirmEquips = false;
     bool bRestoreSavedSetsOpen = false;

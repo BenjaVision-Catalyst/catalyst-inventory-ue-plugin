@@ -470,6 +470,7 @@ void UCIInventoryView::PresentSection(int32 Index, UCFMenuItem*)
     auto* Shell = GetInventoryShell();
     if (Shell)
     {
+        Shell->SetInventoryProfile(Inventory);
         const auto Layout = Section ? Section->Describe().property("metadata:ciGrid") : magritte::Value();
         const auto* Kind = std::get_if<magritte::Value::Symbol>(&Layout.data);
         Shell->SetActionSection(Kind ? FName(UTF8_TO_TCHAR(Kind->utf8.c_str())) : NAME_None);

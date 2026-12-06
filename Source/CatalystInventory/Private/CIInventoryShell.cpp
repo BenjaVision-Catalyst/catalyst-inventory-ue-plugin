@@ -64,6 +64,21 @@ const FName GearSection(TEXT("gear"));
 const FName ApparelSection(TEXT("apparel"));
 const FName ResourcesSection(TEXT("resources"));
 
+struct FClassifiedSlot
+{
+    FName Slot;
+    FString SetKey;
+    bool bSubstitute;
+};
+
+struct FClassifiedActivation
+{
+    TArray<FName> WornSlots;
+    int32 Substitutes = 0;
+
+    bool operator==(const FClassifiedActivation&) const = default;
+};
+
 bool HasSavedSets(FName Section)
 {
     return Section == GearSection || Section == ApparelSection;
@@ -704,6 +719,52 @@ public:
     {
         RequestResourcePage = MoveTemp(Resources);
         InspectorSource = MoveTemp(Inspector);
+    }
+
+    void SetInventoryProfile(const TOptional<FCFMagritteBinding>& Profile)
+    {
+        ClassifiedLoadout.Reset();
+        const auto Gear = Profile ? Profile->Follow("gear") : TOptional<FCFMagritteBinding>();
+        if (!Gear)
+        {
+            return;
+        }
+        for (const auto& Slot : Gear->Related("equippedGear", 6))
+        {
+            const auto Value = CIInventoryRowData::ReadValue(Slot, "classifiedSetSubstitute");
+            const auto* Substitute = std::get_if<bool>(&Value.data);
+            FString SetKey = CIInventoryRowData::Read(Slot, "classifiedSetKey").ToString();
+            if (!SetKey.IsEmpty() || (Substitute && *Substitute))
+            {
+                const auto SlotName = CIInventoryRowData::Read(Slot, "equipmentSlotIdentifier").ToString();
+                ClassifiedLoadout.Add({FName(*SlotName), MoveTemp(SetKey), Substitute && *Substitute});
+            }
+        }
+    }
+
+    FClassifiedActivation ClassifiedActivationFor(const FString& SetKey) const
+    {
+        FClassifiedActivation Activation;
+        if (SetKey.IsEmpty())
+        {
+            return Activation;
+        }
+        for (const auto& Entry : ClassifiedLoadout)
+        {
+            if (Entry.SetKey == SetKey)
+            {
+                Activation.WornSlots.AddUnique(Entry.Slot);
+            }
+            else if (Entry.bSubstitute)
+            {
+                ++Activation.Substitutes;
+            }
+        }
+        if (Activation.WornSlots.IsEmpty())
+        {
+            Activation.Substitutes = 0;
+        }
+        return Activation;
     }
 
     void RefreshGridNavigation()
@@ -4013,12 +4074,106 @@ private:
             + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)[LabelWidget];
     }
 
+    TSharedRef<SWidget> BuildClassifiedSetCard(const FCFMagritteBinding& Section)
+    {
+        const auto* Theme = InventoryTheme.Get();
+        auto Content = SNew(SVerticalBox).Tag(TEXT("InventoryClassifiedSet"));
+        TSharedPtr<SHorizontalBox> Icons;
+        for (const auto& Field : Section.Describe().orderedChildren())
+        {
+            const auto KindValue = Field->property("metadata:ciSetRow");
+            const auto* Kind = std::get_if<std::string>(&KindValue.data);
+            if (!Kind)
+            {
+                continue;
+            }
+            const auto SlotValue = InspectorValue(Field->property("metadata:ciSetSlot"));
+            const FName Slot(*SlotValue.ToString());
+            const auto Label = InspectorValue(Field->property("label"));
+            const auto Value = InspectorValue(Section.Read(*Field));
+            if (*Kind == "title")
+            {
+                Content->AddSlot().AutoHeight()[InspectorText(Value, Theme->GroupLabelFont, true)];
+                continue;
+            }
+            if (*Kind == "slot")
+            {
+                if (!Icons)
+                {
+                    Content->AddSlot().AutoHeight().Padding(0.f, 5.f)
+                    [SAssignNew(Icons, SHorizontalBox)];
+                    Content->AddSlot().AutoHeight()
+                    [
+                        SNew(STextBlock).Font(Theme->LabelFont).ColorAndOpacity(Theme->GroupLabelTint)
+                        .Text_Lambda([this] {
+                            return FText::Format(NSLOCTEXT("Inventory", "ClassifiedSubstitutes", "Set substitutes +{0}"),
+                                FText::AsNumber(InspectorClassifiedActivation.Substitutes));
+                        })
+                        .Visibility_Lambda([this] {
+                            return InspectorClassifiedActivation.Substitutes > 0
+                                ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+                        })
+                    ];
+                }
+                const auto* Glyph = Theme->SlotIconGlyphs.Find(Slot);
+                auto Font = Glyph ? Theme->SlotIconFont : Theme->LabelFont;
+                Font.Size = Theme->GroupLabelFont.Size;
+                const auto Icon = Glyph
+                    ? FText::AsCultureInvariant(FString::Chr(*Glyph)) : Label;
+                Icons->AddSlot().FillWidth(1.f).HAlign(HAlign_Center)
+                [
+                    SNew(STextBlock).Text(Icon).Font(Font).ToolTipText(Label)
+                    .ColorAndOpacity_Lambda([this, Slot, Tint = Theme->TextTint] {
+                        return FSlateColor(Tint.CopyWithNewOpacity(
+                            InspectorClassifiedActivation.WornSlots.Contains(Slot) ? Tint.A : Tint.A * .32f));
+                    })
+                ];
+                continue;
+            }
+
+            const auto CountValue = Field->property("metadata:ciSetPieces");
+            const auto* Count = std::get_if<std::int64_t>(&CountValue.data);
+            const auto Tint = [this, Slot, Required = Count ? *Count : 0, Color = Theme->TextTint] {
+                const auto& Active = InspectorClassifiedActivation;
+                const bool bEarned = Active.WornSlots.Num() + Active.Substitutes >= Required
+                    && (Slot.IsNone() || Active.WornSlots.Contains(Slot));
+                return FSlateColor(Color.CopyWithNewOpacity(bEarned ? Color.A : Color.A * .52f));
+            };
+            if (*Kind == "stat")
+            {
+                Content->AddSlot().AutoHeight().Padding(0.f, 2.f)
+                [
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 8.f, 0.f)
+                    [SNew(STextBlock).Text(Label).Font(Theme->LabelFont).AutoWrapText(true).ColorAndOpacity_Lambda(Tint)]
+                    + SHorizontalBox::Slot().FillWidth(.85f).HAlign(HAlign_Right)
+                    [SNew(STextBlock).Text(Value).Font(Theme->LabelFont).AutoWrapText(true).ColorAndOpacity_Lambda(Tint)]
+                ];
+                continue;
+            }
+            const auto Title = Slot.IsNone() ? Label : FText::Format(
+                NSLOCTEXT("Inventory", "ClassifiedSlotTalent", "{0} · {1}"), SlotValue, Label);
+            Content->AddSlot().AutoHeight().Padding(0.f, 5.f, 0.f, 0.f)
+            [SNew(STextBlock).Text(Title).Font(Theme->GroupLabelFont).AutoWrapText(true).ColorAndOpacity_Lambda(Tint)];
+            if (!Value.IsEmpty())
+            {
+                Content->AddSlot().AutoHeight().Padding(0.f, 2.f)
+                [SNew(STextBlock).Text(Value).Font(Theme->LabelFont).AutoWrapText(true).ColorAndOpacity_Lambda(Tint)];
+            }
+        }
+        return SNew(SBorder).BorderImage(&InspectorBrush).Padding(8.f)[Content];
+    }
+
     TSharedRef<SWidget> BuildInspectorCard(
         const magritte::Description& Field, const FCFMagritteBinding& Section, bool bWeapon)
     {
         const auto* Theme = InventoryTheme.Get();
         const auto KindValue = Field.property("metadata:ciCard");
         const auto* Kind = std::get_if<std::string>(&KindValue.data);
+        if (Kind && *Kind == "classifiedSet")
+        {
+            return BuildClassifiedSetCard(Section);
+        }
         const bool bSlots = Kind && *Kind == "slots";
         const bool bMeters = Kind && *Kind == "meters";
         const bool bControls = Kind && *Kind == "controls";
@@ -4192,6 +4347,14 @@ private:
         const auto Details = TileItem && InspectorSource && !TileItem->Follow("inspector")
             ? InspectorSource(*TileItem) : TOptional<FCFMagritteBinding>();
         const auto& Item = Details ? Details : TileItem;
+        const auto Activation = Item
+            ? ClassifiedActivationFor(CIInventoryRowData::Read(*Item, "classifiedSetKey").ToString())
+            : FClassifiedActivation();
+        if (InspectorClassifiedActivation != Activation)
+        {
+            InspectorClassifiedActivation = Activation;
+            bInspectorScrollDirty = true;
+        }
         const uint32 Revision = Tile->GetItemPresentationRevision();
         const bool bDetailsChanged = InspectorDetails.IsSet() != Details.IsSet()
             || (Details && InspectorDetails && &InspectorDetails->Describe() != &Details->Describe());
@@ -4924,6 +5087,8 @@ private:
     TFunction<void(bool)> RequestResourcePage;
     FCIInventoryInspectorSource InspectorSource;
     TOptional<FCFMagritteBinding> InspectorDetails;
+    TArray<FClassifiedSlot> ClassifiedLoadout;
+    FClassifiedActivation InspectorClassifiedActivation;
     FCIInventoryResourceActions ResourceActions;
     FResourceDropTarget ResourceDropTarget{};
     FCFControllerHold ResourceDropHold{1000};
@@ -5059,6 +5224,15 @@ void UCIInventoryShell::SetPagedSources(TFunction<void(bool)> Resources, FCIInve
     if (Shell)
     {
         Shell->SetPagedSources(RequestResourcePage, InspectorSource);
+    }
+}
+
+void UCIInventoryShell::SetInventoryProfile(const TOptional<FCFMagritteBinding>& Profile)
+{
+    InventoryProfile = Profile;
+    if (Shell)
+    {
+        Shell->SetInventoryProfile(InventoryProfile);
     }
 }
 
@@ -5303,6 +5477,7 @@ TSharedRef<SWidget> UCIInventoryShell::RebuildWidget()
     Shell->RestoreSavedSetsPresentation(RestoredSavedSetsPresentation);
     Shell->SetSlotPickerSource(SlotPickerSource);
     Shell->SetPagedSources(RequestResourcePage, InspectorSource);
+    Shell->SetInventoryProfile(InventoryProfile);
     Shell->SetResourceActions(ResourceActions);
     Shell->RestoreHoldConfirmation(ESavedSetHold::Overwrite, RestoredOverwriteConfirmation);
     Shell->RestoreHoldConfirmation(ESavedSetHold::Delete, RestoredDeleteConfirmation);
