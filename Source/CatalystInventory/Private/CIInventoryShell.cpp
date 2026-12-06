@@ -922,6 +922,7 @@ public:
     void ScrollResourcesForTest() { ScrollResources(64.f); }
     TOptional<FCFMagritteBinding> GetLoadedInspectorForTest() const { return InspectorDetails; }
     TSharedPtr<SWidget> GetInspectorWidgetForTest() const { return InspectorWidget; }
+    TSharedPtr<SWidget> GetSlotPickerWidgetForTest() const { return SlotPickerWidget; }
 
     bool ConfirmSlotChoiceForTest(const FCFMagritteBinding& Slot, const FString& Identifier)
     {
@@ -1434,7 +1435,7 @@ public:
             const auto Layout = GetLayout(Geometry.GetLocalSize());
             const FBox2D Bounds(Layout.MainOrigin, Layout.MainOrigin + Layout.MainExtent);
             const auto Point = Layout.Left.Unproject(Geometry.AbsoluteToLocal(Event.GetScreenSpacePosition()));
-            if (Bounds.IsInside(Point) && SlotPicker->Choices.Num() > VisibleSlotChoices(Layout))
+            if (Bounds.IsInside(Point) && LastSlotPickerPageStart(Layout) > 0)
             {
                 const float Delta = Event.GetWheelDelta();
                 if (!FMath::IsNearlyZero(Delta))
@@ -1556,7 +1557,7 @@ public:
                     const auto Point = (PlanePoint - Bounds.Min) / Layout.Scale;
                     const int32 Count = SlotPicker->Choices.Num();
                     const double EndX = Bounds.GetSize().X / Layout.Scale;
-                    if (Count > VisibleSlotChoices(Layout) && Point.X >= EndX && Point.X <= EndX + SlotPickerScrollbarGutter
+                    if (LastSlotPickerPageStart(Layout) > 0 && Point.X >= EndX && Point.X <= EndX + SlotPickerScrollbarGutter
                         && Point.Y >= SlotPickerHeadingHeight && Point.Y <= Bounds.GetSize().Y / Layout.Scale)
                     {
                         const double Fraction = (Point.Y - SlotPickerHeadingHeight)
@@ -1565,12 +1566,15 @@ public:
                     }
                     else if (Point.X >= 0.0 && Point.X < EndX && Point.Y >= SlotPickerHeadingHeight)
                     {
-                        const int32 Row = FMath::FloorToInt((Point.Y - SlotPickerHeadingHeight) / (SlotPickerRowHeight + SlotPickerRowGap));
-                        if (Point.Y - SlotPickerHeadingHeight - Row * (SlotPickerRowHeight + SlotPickerRowGap)
-                            < SlotPickerRowHeight && Row < VisibleSlotChoices(Layout)
-                            && SlotPicker->Choices.IsValidIndex(FirstSlotChoice + Row))
+                        const int32 End = FMath::Min(Count, FirstSlotChoice + VisibleSlotChoices(Layout, FirstSlotChoice));
+                        for (int32 Index = FirstSlotChoice; Index < End; ++Index)
                         {
-                            SlotChoice = FirstSlotChoice + Row;
+                            const double Top = SlotPickerRowTop(Index);
+                            if (Point.Y >= Top && Point.Y < Top + SlotPickerRowHeight)
+                            {
+                                SlotChoice = Index;
+                                break;
+                            }
                         }
                     }
                 }
@@ -2181,8 +2185,8 @@ private:
         {
             return false;
         }
-        SlotChoice = FMath::Max(0, SlotPicker->Choices.IndexOfByPredicate(
-            [](const FCIInventorySlotChoice& Choice) { return Choice.bEquipped; }));
+        const int32 Equipped = FindEquippedSlotChoice();
+        SlotChoice = PromoteEquippedSlotChoice(Equipped) ? 0 : FMath::Max(0, Equipped);
         FirstSlotChoice = SlotChoice;
         CreateSlotPickerRows(Tile->GetInspectorItem());
         RenderedSlotChoice = INDEX_NONE;
@@ -2207,6 +2211,24 @@ private:
         }
     }
 
+    int32 FindEquippedSlotChoice() const
+    {
+        return SlotPicker->Choices.IndexOfByPredicate(
+            [](const FCIInventorySlotChoice& Choice) { return Choice.bEquipped; });
+    }
+
+    bool PromoteEquippedSlotChoice(int32 Equipped)
+    {
+        if (ActionSection.Get() != GearSection || Equipped <= 0)
+        {
+            return false;
+        }
+        auto Choice = MoveTemp(SlotPicker->Choices[Equipped]);
+        SlotPicker->Choices.RemoveAt(Equipped, EAllowShrinking::No);
+        SlotPicker->Choices.Insert(MoveTemp(Choice), 0);
+        return true;
+    }
+
     void SyncPagedSlotChoices()
     {
         if (!SlotPicker || !SlotPicker->AppendChoices)
@@ -2217,13 +2239,20 @@ private:
         SlotPicker->AppendChoices(SlotPicker->Choices);
         if (PreviousCount != SlotPicker->Choices.Num())
         {
+            const int32 Equipped = FindEquippedSlotChoice();
+            const bool bPromoted = PromoteEquippedSlotChoice(Equipped);
             if (PreviousCount == 0)
             {
-                SlotChoice = FMath::Max(0, SlotPicker->Choices.IndexOfByPredicate(
-                    [](const FCIInventorySlotChoice& Choice) { return Choice.bEquipped; }));
+                SlotChoice = bPromoted ? 0 : FMath::Max(0, Equipped);
+            }
+            else if (bPromoted)
+            {
+                // Keep the highlighted alternative when the equipped item arrives on a later page.
+                ++SlotChoice;
             }
             const auto* Tile = GetSelectedTile();
-            CreateSlotPickerRows(Tile ? Tile->GetInspectorItem() : TOptional<FCFMagritteBinding>(), PreviousCount);
+            CreateSlotPickerRows(Tile ? Tile->GetInspectorItem() : TOptional<FCFMagritteBinding>(),
+                bPromoted ? 0 : PreviousCount);
         }
         if (SlotPicker->LoadMore && SlotChoice + 4 >= SlotPicker->Choices.Num())
         {
@@ -2328,25 +2357,43 @@ private:
         }
     }
 
-    int32 VisibleSlotChoices(const FInventoryShellLayout& Layout) const
+    bool HasEquippedSlotDivider() const
     {
-        return FMath::Max(1, FMath::FloorToInt((Layout.MainExtent.Y / Layout.Scale - SlotPickerHeadingHeight + SlotPickerRowGap)
+        return ActionSection.Get() == GearSection && SlotPicker->Choices.Num() > 1 && SlotPicker->Choices[0].bEquipped;
+    }
+
+    double SlotPickerRowTop(int32 Index) const
+    {
+        const double ExtraGap = FirstSlotChoice == 0 && Index > 0 && HasEquippedSlotDivider() ? SlotPickerRowGap : 0.f;
+        return SlotPickerHeadingHeight + (Index - FirstSlotChoice) * (SlotPickerRowHeight + SlotPickerRowGap) + ExtraGap;
+    }
+
+    int32 VisibleSlotChoices(const FInventoryShellLayout& Layout, int32 FirstChoice) const
+    {
+        const float TrailingGap = FirstChoice == 0 && HasEquippedSlotDivider() ? 0.f : SlotPickerRowGap;
+        return FMath::Max(1, FMath::FloorToInt((Layout.MainExtent.Y / Layout.Scale - SlotPickerHeadingHeight + TrailingGap)
             / (SlotPickerRowHeight + SlotPickerRowGap)));
+    }
+
+    int32 LastSlotPickerPageStart(const FInventoryShellLayout& Layout) const
+    {
+        const int32 Total = SlotPicker->Choices.Num();
+        return Total <= VisibleSlotChoices(Layout, 0) ? 0 : FMath::Max(1, Total - VisibleSlotChoices(Layout, 1));
     }
 
     void DrawSlotPickerScrollbar(const FGeometry& Geometry, FSlateWindowElementList& Elements, int32 Layer,
         const FInventoryShellLayout& Layout) const
     {
-        const int32 Total = SlotPicker->Choices.Num();
-        const int32 Visible = VisibleSlotChoices(Layout);
+        const int32 LastPage = LastSlotPickerPageStart(Layout);
         const double TrackHeight = Layout.MainExtent.Y - SlotPickerHeadingHeight * Layout.Scale;
-        if (Total <= Visible || TrackHeight <= 0.0)
+        if (LastPage == 0 || TrackHeight <= 0.0)
         {
             return;
         }
-
+        const double ViewFraction = double(VisibleSlotChoices(Layout, 0)) / SlotPicker->Choices.Num();
+        const double OffsetFraction = (1.0 - ViewFraction) * FirstSlotChoice / LastPage;
         DrawMainScrollbar(Geometry, Elements, Layer, Layout, SlotPickerHeadingHeight * Layout.Scale,
-            TrackHeight, double(Visible) / Total, double(FirstSlotChoice) / Total);
+            TrackHeight, ViewFraction, OffsetFraction);
     }
 
     void DrawMainScrollbar(const FGeometry& Geometry, FSlateWindowElementList& Elements, int32 Layer,
@@ -2371,9 +2418,10 @@ private:
     TSharedRef<SWidget> BuildSlotPicker(const FInventoryShellLayout& Layout)
     {
         const auto* Theme = InventoryTheme.Get();
-        const int32 Visible = VisibleSlotChoices(Layout);
-        FirstSlotChoice = FMath::Clamp(FirstSlotChoice, FMath::Max(0, SlotChoice - Visible + 1), SlotChoice);
-        FirstSlotChoice = FMath::Min(FirstSlotChoice, FMath::Max(0, SlotPicker->Choices.Num() - Visible));
+        const int32 Earliest = SlotChoice < VisibleSlotChoices(Layout, 0)
+            ? 0 : FMath::Max(1, SlotChoice - VisibleSlotChoices(Layout, 1) + 1);
+        FirstSlotChoice = FMath::Clamp(FirstSlotChoice, Earliest, FMath::Min(SlotChoice, LastSlotPickerPageStart(Layout)));
+        const int32 Visible = VisibleSlotChoices(Layout, FirstSlotChoice);
         auto Content = SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()
             [
@@ -2413,8 +2461,23 @@ private:
                     ];
                 }
             }
-            Content->AddSlot().AutoHeight().Padding(0.f, 0.f, 0.f, SlotPickerRowGap)
+            const bool bDivider = Index == 0 && HasEquippedSlotDivider();
+            Content->AddSlot().AutoHeight().Padding(0.f, 0.f, 0.f, bDivider ? 0.f : SlotPickerRowGap)
             [SNew(SBox).HeightOverride(SlotPickerRowHeight)[RowOverlay]];
+            if (bDivider)
+            {
+                Content->AddSlot().AutoHeight()
+                [
+                    SNew(SBox).HeightOverride(2.f * SlotPickerRowGap).VAlign(VAlign_Center)
+                    [
+                        SNew(SBox).HeightOverride(Theme->Style.Stroke)
+                        [
+                            SNew(SImage).Tag(TEXT("InventoryEquippedSlotDivider")).Image(FCoreStyle::Get().GetBrush("WhiteBrush"))
+                            .ColorAndOpacity(Theme->Style.Border)
+                        ]
+                    ]
+                ];
+            }
         }
         return Content;
     }
@@ -4531,15 +4594,13 @@ private:
         }
         if (SlotPicker && SlotPickerTexture.IsValid())
         {
-            const int32 End = FMath::Min(FirstSlotChoice + VisibleSlotChoices(Layout), SlotPicker->Choices.Num());
+            const int32 End = FMath::Min(FirstSlotChoice + VisibleSlotChoices(Layout, FirstSlotChoice), SlotPicker->Choices.Num());
             const double RowHeight = SlotPickerRowHeight * Layout.Scale;
-            const double Pitch = (SlotPickerRowHeight + SlotPickerRowGap) * Layout.Scale;
             const double PanelBottom = Layout.MainOrigin.Y + Layout.MainExtent.Y;
             const double PanelRight = Layout.MainOrigin.X + Layout.MainExtent.X;
             for (int32 Index = FirstSlotChoice; Index < End; ++Index)
             {
-                const double Top = Layout.MainOrigin.Y + SlotPickerHeadingHeight * Layout.Scale
-                    + (Index - FirstSlotChoice) * Pitch;
+                const double Top = Layout.MainOrigin.Y + SlotPickerRowTop(Index) * Layout.Scale;
                 const double Bottom = FMath::Min(Top + RowHeight, PanelBottom);
                 if (Bottom > Top)
                 {
@@ -5372,6 +5433,11 @@ const UCIInventoryTile* UCIInventoryShell::GetFocusedTileForTest() const
 TSharedPtr<SWidget> UCIInventoryShell::GetInspectorWidgetForTest() const
 {
     return Shell ? Shell->GetInspectorWidgetForTest() : nullptr;
+}
+
+TSharedPtr<SWidget> UCIInventoryShell::GetSlotPickerWidgetForTest() const
+{
+    return Shell ? Shell->GetSlotPickerWidgetForTest() : nullptr;
 }
 
 int32 UCIInventoryShell::GetInspectorStrokeCountForTest() const

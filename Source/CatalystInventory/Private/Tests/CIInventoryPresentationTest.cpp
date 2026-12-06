@@ -1186,8 +1186,8 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
         Shell->SetSlotPickerSource([&](const FCFMagritteBinding&)
         {
             FCIInventorySlotPicker Picker;
-            Picker.Choices = {{TEXT("equipped"), FText::FromString(TEXT("Pathfinder Carbine")), true, Weapons[2]},
-                {TEXT("reserve"), FText::FromString(TEXT("Relay Sidearm")), false, LegacySidearm},
+            Picker.Choices = {{TEXT("reserve"), FText::FromString(TEXT("Relay Sidearm")), false, LegacySidearm},
+                {TEXT("equipped"), FText::FromString(TEXT("Pathfinder Carbine")), true, Weapons[2]},
                 {TEXT("classified"), FText::FromString(TEXT("Classified Backpack")), false, ClassifiedPack}};
             Picker.Equip = [&](const FString& Identifier) { EquippedIdentifier = Identifier; return true; };
             return TOptional<FCIInventorySlotPicker>(MoveTemp(Picker));
@@ -1205,6 +1205,37 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             CIInventoryRowData::FormatCompactNumber(257800.0).ToString(), FString(TEXT("258K")));
         TestTrue(TEXT("Confirm opens a slot picker for the focused tile"), Press(EKeys::Enter));
         Widget->Tick(Geometry, .4, .2f);
+        const auto PickerWidget = Shell->GetSlotPickerWidgetForTest();
+        if (TestTrue(TEXT("The picker has a heading, three rows and one rule"),
+            PickerWidget && PickerWidget->GetChildren()->Num() == 5))
+        {
+            auto* Children = PickerWidget->GetChildren();
+            const auto EquippedRow = Children->GetChildAt(1);
+            const auto FirstAlternative = Children->GetChildAt(3);
+            const auto SecondAlternative = Children->GetChildAt(4);
+            const auto Divider = FindTag(Children->GetChildAt(2), TEXT("InventoryEquippedSlotDivider"));
+            TestTrue(TEXT("The equipped item is first even when the source lists it second"),
+                ContainsText(EquippedRow, TEXT("Pathfinder Carbine")));
+            TestTrue(TEXT("Moving the equipped item preserves the alternatives' order"),
+                ContainsText(FirstAlternative, TEXT("Relay Sidearm"))
+                && ContainsText(SecondAlternative, TEXT("Classified Backpack")));
+            if (TestTrue(TEXT("A fine rule separates the equipped item"), Divider.IsValid()))
+            {
+                const auto Top = [](const SWidget& Row) { return Row.GetPaintSpaceGeometry().GetAbsolutePosition().Y; };
+                const auto Height = [](const SWidget& Row)
+                {
+                    const auto& RowGeometry = Row.GetPaintSpaceGeometry();
+                    return RowGeometry.GetLocalSize().Y * RowGeometry.GetAccumulatedLayoutTransform().GetScale();
+                };
+                const double NormalGap = Top(*SecondAlternative) - Top(*FirstAlternative) - Height(*FirstAlternative);
+                const double EquippedGap = Top(*FirstAlternative) - Top(*EquippedRow) - Height(*EquippedRow);
+                TestTrue(TEXT("The gap below the equipped row is double the ordinary gap"),
+                    NormalGap > 0.0 && FMath::IsNearlyEqual(EquippedGap, 2.0 * NormalGap, .1));
+                TestTrue(TEXT("The rule is centered in the double gap"),
+                    FMath::IsNearlyEqual(Top(*Divider) + Height(*Divider) * .5,
+                        Top(*FirstAlternative) - EquippedGap * .5, .1));
+            }
+        }
         TestTrue(TEXT("Back cancels item picking"), Press(EKeys::BackSpace));
         TestEqual(TEXT("Closing the picker restores the equipped item's inspector"),
             Shell->GetInspectorLabelForTest().ToString(), FString(TEXT("Pathfinder Carbine")));
