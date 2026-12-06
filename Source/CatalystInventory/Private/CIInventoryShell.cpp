@@ -3651,19 +3651,7 @@ private:
 
     static FText InspectorValue(const magritte::Value& Value)
     {
-        if (const auto* Text = std::get_if<std::string>(&Value.data))
-        {
-            return FText::FromString(UTF8_TO_TCHAR(Text->c_str()));
-        }
-        if (const auto* Number = std::get_if<std::int64_t>(&Value.data))
-        {
-            return FText::AsNumber(*Number);
-        }
-        if (const auto* Number = std::get_if<double>(&Value.data))
-        {
-            return FText::AsNumber(*Number);
-        }
-        return FText::GetEmpty();
+        return CIInventoryRowData::DisplayValue(Value);
     }
 
     void DrawInspectorStrokes(const FGeometry& Geometry, FSlateWindowElementList& Elements, int32 Layer,
@@ -3817,10 +3805,8 @@ private:
 
         const auto* Theme = InventoryTheme.Get();
         const auto Label = [&](const FText& Text) { return InspectorText(Text, Theme->LabelFont); };
-        FNumberFormattingOptions MetreFormat;
-        MetreFormat.SetMaximumFractionalDigits(1);
         const auto MaxDistance = Label(FText::Format(NSLOCTEXT("Inventory", "FalloffMetres", "{0}m"),
-            FText::AsNumber(Points.Last().X, &MetreFormat)));
+            CIInventoryNumber::Format(Points.Last().X, {.MaximumDecimals = 1})));
         const double LongestRange = Points.Last().X;
         // Show the full drop to the damage floor. Constant curves retain their height.
         const double DamageFloor = Points.Last().Y < Points[0].Y ? Points.Last().Y : 0.0;
@@ -3846,21 +3832,17 @@ private:
             ];
     }
 
-    static FText FormatInspectorReload(magritte::Value Data)
+    static FText FormatInspectorReload(const magritte::Description& Field, magritte::Value Data)
     {
         if (auto* Text = std::get_if<std::string>(&Data.data); Text && Text->ends_with('s'))
         {
             Text->pop_back();
             while (Text->ends_with(' ')) { Text->pop_back(); }
         }
-        if (const auto Seconds = CIInventoryRowData::Number(Data))
-        {
-            FNumberFormattingOptions Format;
-            Format.SetMinimumFractionalDigits(1);
-            Format.SetMaximumFractionalDigits(1);
-            return FText::AsNumber(*Seconds, &Format);
-        }
-        return InspectorValue(Data);
+        const auto Raw = CIInventoryRowData::NumberLabelMagnitude(Field);
+        const auto Seconds = Raw ? Raw : CIInventoryRowData::Number(Data);
+        return Seconds ? CIInventoryNumber::Format(*Seconds, {.MinimumDecimals = 1, .MaximumDecimals = 1})
+            : InspectorValue(Data);
     }
 
     TSharedRef<SWidget> BuildInspectorStatValue(
@@ -3933,7 +3915,7 @@ private:
                 auto Data = Section->Read(*Row);
                 if (Name.Equals(TEXT("Reload Time"), ESearchCase::IgnoreCase))
                 {
-                    ReloadTime = FormatInspectorReload(MoveTemp(Data));
+                    ReloadTime = FormatInspectorReload(*Row, MoveTemp(Data));
                     continue;
                 }
 
@@ -4069,21 +4051,32 @@ private:
                     }
                 }
             }
-            auto Value = bReload ? FormatInspectorReload(Data) : InspectorValue(Data);
-            if (Value.IsEmpty())
-            {
-                continue;
-            }
             const bool bDamage = Name.Equals(TEXT("Damage"), ESearchCase::IgnoreCase)
                 || Name.Equals(TEXT("DMG"), ESearchCase::IgnoreCase);
-            if (bDamage)
+            const auto Raw = CIInventoryRowData::NumberLabelMagnitude(*Field);
+            const auto Number = Raw ? Raw : CIInventoryRowData::Number(Data);
+            FText Value;
+            if (bReload)
             {
-                if (const auto Number = CIInventoryRowData::Number(Data))
-                {
-                    Value = CIInventoryRowData::FormatCompactNumber(*Number);
-                }
+                Value = FormatInspectorReload(*Field, MoveTemp(Data));
             }
-            AddStat(Label, Value, Unit);
+            else if (bDamage && Number)
+            {
+                Value = CIInventoryRowData::FormatCompactNumber(*Number);
+            }
+            else if (Raw)
+            {
+                const int32 Decimals = *Raw == FMath::TruncToDouble(*Raw) ? 0 : 2;
+                Value = CIInventoryNumber::Format(*Raw, {.MinimumDecimals = Decimals, .MaximumDecimals = Decimals});
+            }
+            else
+            {
+                Value = CIInventoryRowData::LegacyNumberLabel(Data);
+            }
+            if (!Value.IsEmpty())
+            {
+                AddStat(Label, Value, Unit);
+            }
         }
         return Grid;
     }
@@ -4127,7 +4120,8 @@ private:
             const auto SlotValue = InspectorValue(Field->property("metadata:ciSetSlot"));
             const FName Slot(*SlotValue.ToString());
             const auto Label = InspectorValue(Field->property("label"));
-            const auto Value = InspectorValue(Section.Read(*Field));
+            const auto Data = Section.Read(*Field);
+            const auto Value = *Kind == "stat" ? CIInventoryRowData::FormatNumberLabel(*Field, Data) : InspectorValue(Data);
             if (*Kind == "title")
             {
                 Content->AddSlot().AutoHeight()[InspectorText(Value, Theme->GroupLabelFont, true)];
@@ -4254,7 +4248,7 @@ private:
             const auto Data = Section.Read(*Row);
             const auto Value = Label.ToString().Equals(TEXT("Armour"), ESearchCase::IgnoreCase)
                 || Label.ToString().Equals(TEXT("Armor"), ESearchCase::IgnoreCase)
-                ? CIInventoryRowData::FormatArmour(Data) : InspectorValue(Data);
+                ? CIInventoryRowData::FormatArmour(Data) : CIInventoryRowData::FormatNumberLabel(*Row, Data);
             const auto LabelWidget = BuildInspectorAttributeLabel(*Row, Label);
             const auto Meter = Row->property("metadata:ciMeterMillionths");
             const auto* Millionths = std::get_if<std::int64_t>(&Meter.data);
@@ -4265,7 +4259,7 @@ private:
                 const float Fraction = Millionths
                     ? FMath::Clamp(static_cast<float>(*Millionths) / 1000000.f, 0.f, 1.f)
                     : static_cast<float>(*Percent) / 100.f;
-                const FText MeterValue = bHandlingMeter ? FText::AsPercent(Fraction) : Value;
+                const FText MeterValue = bHandlingMeter ? CIInventoryNumber::Format(Fraction, {.bPercent = true}) : Value;
                 Content->AddSlot().AutoHeight().Padding(0.f, 3.f)
                 [
                     SNew(SVerticalBox)

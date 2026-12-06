@@ -77,7 +77,8 @@ TArray<UCIWeaponToolRow::FStat> UCIWeaponToolRow::ReadStats(const FCFMagritteBin
         }
         if (!Id.IsEmpty() && Number.IsSet())
         {
-            Result.Add({Id, FText::FromString(Name.IsEmpty() ? Id : Name), Number, FText::AsNumber(*Number)});
+            Result.Add({Id, FText::FromString(Name.IsEmpty() ? Id : Name), Number,
+                CIInventoryNumber::Format(*Number, {.MaximumDecimals = 3})});
         }
     }
     if (Result.IsEmpty())
@@ -97,7 +98,9 @@ TArray<UCIWeaponToolRow::FStat> UCIWeaponToolRow::ReadStats(const FCFMagritteBin
             {
                 const FText Label = CIInventoryRowData::DisplayValue(Field->property("label"));
                 auto Data = StatsCard->Read(*Field);
-                FString Display = CIInventoryRowData::DisplayValue(Data).ToString();
+                const auto Raw = CIInventoryRowData::NumberLabelMagnitude(*Field);
+                FString Display = (bWeapon ? CIInventoryRowData::DisplayValue(Data)
+                    : CIInventoryRowData::FormatNumberLabel(*Field, Data)).ToString();
                 Display.RemoveFromEnd(TEXT(" RPM"));
                 Display.RemoveFromEnd(TEXT(" rounds"));
                 if (!Label.IsEmpty() && !Display.IsEmpty())
@@ -111,7 +114,8 @@ TArray<UCIWeaponToolRow::FStat> UCIWeaponToolRow::ReadStats(const FCFMagritteBin
                     {
                         Data = magritte::Value(std::string(TCHAR_TO_UTF8(*Display)));
                     }
-                    Result.Add({Id, Label, CIInventoryRowData::Number(Data), FText::FromString(Display)});
+                    Result.Add({Id, Label, Raw ? Raw : CIInventoryRowData::Number(Data),
+                        CIInventoryRowData::LegacyNumberLabel(magritte::Value(TCHAR_TO_UTF8(*Display)))});
                 }
             }
         }
@@ -162,7 +166,7 @@ TArray<UCIWeaponToolRow::FStat> UCIWeaponToolRow::ReadStats(const FCFMagritteBin
                 else
                 {
                     const double Dps = CIInventoryRowData::DamagePerSecond(*Damage, *Stat.Value);
-                    Stat = {TEXT("damagePerSecond"), LOCTEXT("DpsAbbreviation", "DPS"), Dps, FText::AsNumber(Dps)};
+                    Stat = {TEXT("damagePerSecond"), LOCTEXT("DpsAbbreviation", "DPS"), Dps, CIInventoryRowData::FormatCompactNumber(Dps)};
                 }
                 break;
             }
@@ -264,9 +268,7 @@ void UCIWeaponToolRow::RefreshStats()
         }
         else if (Stat.Value && (Stat.Id == TEXT("magazineCapacity") || Stat.Id == TEXT("roundsPerMinute")))
         {
-            FNumberFormattingOptions Formatting;
-            Formatting.SetMaximumFractionalDigits(0);
-            Display = FText::AsNumber(*Stat.Value, &Formatting);
+            Display = CIInventoryNumber::Format(*Stat.Value);
         }
         FText Direction;
         const auto* Other = ComparisonStats.FindByPredicate([&Stat](const FStat& Candidate) { return Stat.Id == Candidate.Id; });

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CIInventoryTile.h"
+#include "CIInventoryNumber.h"
 
 namespace CIInventoryRowData
 {
@@ -16,7 +17,7 @@ inline FText DisplayValue(const magritte::Value& Value)
     }
     if (const auto* Number = std::get_if<double>(&Value.data))
     {
-        return FText::AsNumber(*Number);
+        return CIInventoryNumber::Format(*Number, {.MaximumDecimals = 3});
     }
     return FText::GetEmpty();
 }
@@ -44,26 +45,90 @@ inline TOptional<double> Number(const magritte::Value& Value)
 
 inline FText FormatCompactNumber(double Value)
 {
-    FNumberFormattingOptions Formatting;
-    Formatting.SetMaximumFractionalDigits(0);
-    return Value > 1000.0
-        ? FText::Format(NSLOCTEXT("CatalystInventory", "ThousandsAbbreviation", "{0}K"),
-            FText::AsNumber(Value / 1000.0, &Formatting))
-        : FText::AsNumber(Value, &Formatting);
+    return CIInventoryNumber::Format(Value, {.CompactDecimals = 0});
+}
+
+inline FText LegacyNumberLabel(const magritte::Value& Data)
+{
+    const auto* Source = std::get_if<std::string>(&Data.data);
+    if (!Source)
+    {
+        return DisplayValue(Data);
+    }
+
+    FString Text(UTF8_TO_TCHAR(Source->c_str()));
+    for (int32 Index = 1; Index < Text.Len(); ++Index)
+    {
+        if (Text[Index] == TEXT('K') && FChar::IsDigit(Text[Index - 1])
+            && (Index + 1 == Text.Len() || FChar::IsWhitespace(Text[Index + 1]) || Text[Index + 1] == TEXT('/')))
+        {
+            Text[Index] = TEXT('k');
+        }
+    }
+    return FText::FromString(MoveTemp(Text));
 }
 
 inline FText FormatArmour(const magritte::Value& Data)
 {
     const auto Value = Number(Data);
-    if (!Value || *Value <= 1000.0)
-    {
-        return DisplayValue(Data);
-    }
-    const auto Formatted = FormatCompactNumber(*Value);
     const auto* Text = std::get_if<std::string>(&Data.data);
-    return Text && Text->starts_with('+')
-        ? FText::Format(NSLOCTEXT("CatalystInventory", "PositiveArmour", "+{0}"), Formatted)
-        : Formatted;
+    return Value
+        ? CIInventoryNumber::Format(*Value, {.bAlwaysSign = Text && Text->starts_with('+'), .CompactDecimals = 0})
+        : LegacyNumberLabel(Data);
+}
+
+inline TOptional<double> NumberLabelMagnitude(const magritte::Description& Field)
+{
+    const auto Metadata = Field.property("metadata:ciNumberLabels");
+    const auto* Labels = std::get_if<magritte::Value::Array>(&Metadata.data);
+    if (Labels && Labels->size() == 1)
+    {
+        const auto* Label = std::get_if<magritte::Value::Array>(&Labels->front().data);
+        if (Label && Label->size() == 5)
+        {
+            return Number((*Label)[0]);
+        }
+    }
+    return {};
+}
+
+inline FText FormatNumberLabel(const magritte::Description& Field, const magritte::Value& Data)
+{
+    const auto Metadata = Field.property("metadata:ciNumberLabels");
+    const auto* Labels = std::get_if<magritte::Value::Array>(&Metadata.data);
+    if (!Labels || Labels->empty())
+    {
+        return LegacyNumberLabel(Data);
+    }
+
+    TArray<FText> Texts;
+    for (const auto& Entry : *Labels)
+    {
+        // Wire order is magnitude, style, suffix, prefix, and whether bonuses show a sign.
+        const auto* Label = std::get_if<magritte::Value::Array>(&Entry.data);
+        if (!Label || Label->size() != 5)
+        {
+            return LegacyNumberLabel(Data);
+        }
+
+        const auto Magnitude = Number((*Label)[0]);
+        const auto* Style = std::get_if<std::string>(&(*Label)[1].data);
+        const auto* Signed = std::get_if<bool>(&(*Label)[4].data);
+        if (!Magnitude || !Style || !Signed || (*Style != "points" && *Style != "percent" && *Style != "compact"))
+        {
+            return LegacyNumberLabel(Data);
+        }
+
+        const int32 Decimals = *Style == "percent" ? 1
+            : *Style == "points" && *Magnitude != FMath::TruncToDouble(*Magnitude) ? 2 : 0;
+        const auto NumberText = CIInventoryNumber::Format(*Magnitude, {
+            .MinimumDecimals = Decimals, .MaximumDecimals = Decimals,
+            .bAlwaysSign = *Signed && *Magnitude > 0.0, .bPercent = *Style == "percent",
+            .CompactDecimals = *Style == "compact" ? 1 : INDEX_NONE});
+        Texts.Add(FText::Format(NSLOCTEXT("CatalystInventory", "NumericValueWithUnits", "{0}{1}{2}"),
+            DisplayValue((*Label)[3]), NumberText, DisplayValue((*Label)[2])));
+    }
+    return FText::Join(NSLOCTEXT("CatalystInventory", "NumericValueSeparator", " / "), Texts);
 }
 
 inline double DamagePerSecond(double Damage, double RoundsPerMinute)

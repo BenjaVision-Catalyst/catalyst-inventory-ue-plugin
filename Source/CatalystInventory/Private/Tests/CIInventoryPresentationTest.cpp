@@ -531,7 +531,7 @@ bool FCIInventoryCatalogGearTest::RunTest(const FString&)
             TestEqual(TEXT("The identity title matches the brand label size"), Title->GetFont().Size, Brand->GetFont().Size);
             TestEqual(TEXT("The identity title is bold"), Title->GetFont().TypefaceFontName, FName(TEXT("Bold")));
             TestTrue(TEXT("The name is taken from the selected item"), Title->GetText().EqualTo(SummaryTile->GetItemLabel()));
-            TestTrue(TEXT("The third line shows the paged armor value"), ContainsText(Lines->GetChildAt(2), TEXT("150K Armor")));
+            TestTrue(TEXT("The third line shows the paged armor value"), ContainsText(Lines->GetChildAt(2), TEXT("150k Armor")));
             TestFalse(TEXT("The gear identity omits the item type"), ContainsText(Identity.ToSharedRef(), TEXT("Backpack")));
         }
 
@@ -824,7 +824,7 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
         {
             auto* Children = Stats->GetChildren();
             TestTrue(TEXT("The paged card displays compact damage first"),
-                ContainsText(Children->GetChildAt(0), TEXT("DMG")) && ContainsText(Children->GetChildAt(0), TEXT("404K")));
+                ContainsText(Children->GetChildAt(0), TEXT("DMG")) && ContainsText(Children->GetChildAt(0), TEXT("404k")));
             TestTrue(TEXT("The paged card displays integer RPM second"),
                 ContainsText(Children->GetChildAt(1), TEXT("RPM")) && ContainsText(Children->GetChildAt(1), TEXT("90")));
             TestTrue(TEXT("The paged card displays the integer magazine count third"),
@@ -848,6 +848,15 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             TestFalse(TEXT("The weapon card omits headshot damage"), ContainsText(Widget, TEXT("HEADSHOT DAMAGE")));
         }
     }
+
+    magritte::Description NumberLabel;
+    NumberLabel.properties["metadata:ciNumberLabels"] = magritte::Value(magritte::Value::Array{
+        magritte::Value(magritte::Value::Array{magritte::Value(1625.0), magritte::Value("compact"),
+            magritte::Value("/s"), magritte::Value(""), magritte::Value(true)})});
+    TestEqual(TEXT("Inspector and classified labels format the unrounded value with lowercase k"),
+        CIInventoryRowData::FormatNumberLabel(NumberLabel, magritte::Value("+1.1K/s")).ToString(), FString(TEXT("+1.6k/s")));
+    TestEqual(TEXT("Cached labels from old gateways use lowercase k"),
+        CIInventoryRowData::FormatNumberLabel(magritte::Description(), magritte::Value("+1.6K/s")).ToString(), FString(TEXT("+1.6k/s")));
 
     const auto Resources = Inventory->Follow("resources");
     if (TestTrue(TEXT("The catalog includes resource stacks"), Resources.IsSet()))
@@ -1252,12 +1261,12 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             return Widget->OnKeyDown(Geometry, FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0)).IsEventHandled();
         };
         TestEqual(TEXT("Weapon damage rounds to compact thousands"),
-            CIInventoryRowData::FormatCompactNumber(12179.0).ToString(), FString(TEXT("12K")));
+            CIInventoryRowData::FormatCompactNumber(12179.0).ToString(), FString(TEXT("12k")));
         TestEqual(TEXT("Armour uses compact thousands and preserves the plus sign"),
             CIInventoryRowData::FormatArmour(magritte::Value(std::string("+257800"))).ToString(),
-            FString(TEXT("+258K")));
+            FString(TEXT("+258k")));
         TestEqual(TEXT("Weapon DPS rounds to the nearest thousand"),
-            CIInventoryRowData::FormatCompactNumber(257800.0).ToString(), FString(TEXT("258K")));
+            CIInventoryRowData::FormatCompactNumber(257800.0).ToString(), FString(TEXT("258k")));
         TestTrue(TEXT("Confirm opens a slot picker for the focused tile"), Press(EKeys::Enter));
         Widget->Tick(Geometry, .4, .2f);
         const auto PickerWidget = Shell->GetSlotPickerWidgetForTest();
