@@ -1325,6 +1325,13 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                 for (int32 Index = 0; Index < UE_ARRAY_COUNT(Displays); ++Index)
                 {
                     const auto Column = Stats->GetChildren()->GetChildAt(Index);
+                    if (Index > 0)
+                    {
+                        const auto Previous = Stats->GetChildren()->GetChildAt(Index - 1);
+                        const double Pitch = CenterX(*Column) - CenterX(*Previous);
+                        TestTrue(TEXT("The weapon stats use the tighter column spacing"),
+                            FMath::IsNearlyEqual(Pitch, 72.0 * DetailsScale, .1));
+                    }
                     const auto Label = FindTag(Column, TEXT("InventoryWeaponRowStatLabel"));
                     const auto Value = FindTag(Column, TEXT("InventoryWeaponRowStatValue"));
                     if (TestTrue(TEXT("Each stat shows a label, a large value and its comparison arrow"),

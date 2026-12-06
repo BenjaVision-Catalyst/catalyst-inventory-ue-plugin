@@ -20,6 +20,9 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Row")
     float StatWidth = 112.f;
 
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Row", meta = (ClampMin = "0.0"))
+    float ComparisonIndicatorWidth = 12.f;
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Row")
     FLinearColor HigherValue = FLinearColor(.4f, .85f, .25f);
 

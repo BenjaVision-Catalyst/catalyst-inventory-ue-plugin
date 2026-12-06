@@ -279,7 +279,6 @@ void UCIWeaponToolRow::RefreshStats()
             Tint = bHigher ? Style.HigherValue : Style.LowerValue;
             Direction = bHigher ? LOCTEXT("Higher", "▲") : LOCTEXT("Lower", "▼");
         }
-        constexpr float ComparisonWidth = 12.f;
         StatWidgets->AddSlot().AutoWidth()
         [
             SNew(SBox).WidthOverride(Style.StatWidth)
@@ -300,8 +299,12 @@ void UCIWeaponToolRow::RefreshStats()
                     ]
                     + SGridPanel::Slot(1, 1).VAlign(VAlign_Center)
                     [
-                        SNew(SBox).WidthOverride(ComparisonWidth).HAlign(HAlign_Right)
-                        [SNew(STextBlock).Text(Direction).Font(Style.StatLabelFont).ColorAndOpacity(Tint)]
+                        SNew(SBox).WidthOverride(Style.ComparisonIndicatorWidth)
+                        [
+                            SNew(SScaleBox).Stretch(EStretch::ScaleToFitX).StretchDirection(EStretchDirection::DownOnly)
+                            .HAlign(HAlign_Right).VAlign(VAlign_Center)
+                            [SNew(STextBlock).Text(Direction).Font(Style.StatLabelFont).ColorAndOpacity(Tint)]
+                        ]
                     ]
                 ]
             ]
