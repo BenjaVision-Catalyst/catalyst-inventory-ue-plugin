@@ -3,6 +3,7 @@
 #include "SCIInspectorConsumableIcon.h"
 
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SGridPanel.h"
 #include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SNullWidget.h"
@@ -286,22 +287,21 @@ void UCIWeaponToolRow::RefreshStats()
                 SNew(SScaleBox).Stretch(EStretch::ScaleToFitX).StretchDirection(EStretchDirection::DownOnly)
                 .HAlign(HAlign_Center)
                 [
-                    SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.f, 0.f, ComparisonWidth, -2.f)
-                    [SNew(STextBlock).Text(Stat.Label.ToUpper()).Font(Style.StatLabelFont).ColorAndOpacity(Style.TextTint)]
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                    SNew(SGridPanel)
+                    + SGridPanel::Slot(0, 0).HAlign(HAlign_Center).Padding(0.f, 0.f, 0.f, -2.f)
                     [
-                        SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth()
-                        [
-                            SNew(STextBlock).Tag(TEXT("InventoryWeaponRowStatValue"))
-                            .Text(Display).Font(Style.CountFont).ColorAndOpacity(FLinearColor::White)
-                        ]
-                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                        [
-                            SNew(SBox).WidthOverride(ComparisonWidth).HAlign(HAlign_Right)
-                            [SNew(STextBlock).Text(Direction).Font(Style.StatLabelFont).ColorAndOpacity(Tint)]
-                        ]
+                        SNew(STextBlock).Tag(TEXT("InventoryWeaponRowStatLabel"))
+                        .Text(Stat.Label.ToUpper()).Font(Style.StatLabelFont).ColorAndOpacity(Style.TextTint)
+                    ]
+                    + SGridPanel::Slot(0, 1).HAlign(HAlign_Center)
+                    [
+                        SNew(STextBlock).Tag(TEXT("InventoryWeaponRowStatValue"))
+                        .Text(Display).Font(Style.CountFont).ColorAndOpacity(FLinearColor::White)
+                    ]
+                    + SGridPanel::Slot(1, 1).VAlign(VAlign_Center)
+                    [
+                        SNew(SBox).WidthOverride(ComparisonWidth).HAlign(HAlign_Right)
+                        [SNew(STextBlock).Text(Direction).Font(Style.StatLabelFont).ColorAndOpacity(Tint)]
                     ]
                 ]
             ]

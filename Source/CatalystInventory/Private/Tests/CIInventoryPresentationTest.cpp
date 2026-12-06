@@ -1316,14 +1316,22 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                 TestTrue(TEXT("The comparison footer keeps its indicators within the card"),
                     IndicatorsRight <= FooterRight + .1);
                 const float DetailsScale = Details->GetPaintSpaceGeometry().GetAccumulatedLayoutTransform().GetScale();
+                const auto CenterX = [](const SWidget& Widget)
+                {
+                    const auto& Geometry = Widget.GetPaintSpaceGeometry();
+                    return Geometry.LocalToAbsolute(Geometry.GetLocalSize() * .5).X;
+                };
                 const FString Displays[] = {TEXT("103k"), FText::AsNumber(1250).ToString(), FText::AsNumber(1000).ToString()};
                 for (int32 Index = 0; Index < UE_ARRAY_COUNT(Displays); ++Index)
                 {
                     const auto Column = Stats->GetChildren()->GetChildAt(Index);
+                    const auto Label = FindTag(Column, TEXT("InventoryWeaponRowStatLabel"));
                     const auto Value = FindTag(Column, TEXT("InventoryWeaponRowStatValue"));
-                    if (TestTrue(TEXT("Each stat shows a large value with its comparison arrow"),
-                        Value && ContainsText(Column, Displays[Index]) && ContainsText(Column, TEXT("▲"))))
+                    if (TestTrue(TEXT("Each stat shows a label, a large value and its comparison arrow"),
+                        Label && Value && ContainsText(Column, Displays[Index]) && ContainsText(Column, TEXT("▲"))))
                     {
+                        TestTrue(TEXT("Each value is centered beneath its label"),
+                            FMath::IsNearlyEqual(CenterX(*Label), CenterX(*Value), .1));
                         const float ValueScale = Value->GetPaintSpaceGeometry().GetAccumulatedLayoutTransform().GetScale();
                         TestTrue(FString::Printf(TEXT("%s keeps its theme size (scale %.3f of %.3f)"),
                             *Displays[Index], ValueScale, DetailsScale),

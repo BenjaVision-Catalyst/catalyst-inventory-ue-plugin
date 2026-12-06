@@ -2327,8 +2327,8 @@ private:
             if (auto* WeaponTheme = Cast<UCIWeaponToolRowTheme>(RowTheme))
             {
                 const bool bWeapon = Kind == TEXT("weapon");
-                WeaponTheme->StatWidth = bWeapon ? 80.f : 66.f;
-                WeaponTheme->DetailsFillWeight = bWeapon ? 4.5f : EquipmentRowTheme->DetailsFillWeight;
+                WeaponTheme->StatWidth = bWeapon ? 76.f : 66.f;
+                WeaponTheme->DetailsFillWeight = bWeapon ? 4.f : EquipmentRowTheme->DetailsFillWeight;
                 WeaponTheme->TalentAreaWidth = 36.f;
             }
             if (auto* GearTheme = Cast<UCIGearRowTheme>(RowTheme))
