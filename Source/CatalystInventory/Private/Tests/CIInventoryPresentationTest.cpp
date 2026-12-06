@@ -17,11 +17,14 @@
 #include "Components/TextBlock.h"
 #include "Components/WidgetSwitcher.h"
 #include "Engine/TextureRenderTarget2D.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
 #include "HAL/PlatformProcess.h"
 #include "Interfaces/IPluginManager.h"
 #include "Input/Events.h"
 #include "Misc/FileHelper.h"
 #include "Presentation/CFMenu.h"
+#include "Rendering/SlateRenderer.h"
 #include "RenderingThread.h"
 #include "Slate/WidgetRenderer.h"
 #include "UObject/StrongObjectPtr.h"
@@ -755,6 +758,28 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
     HandlingDescription->children.front() = AccuracyField;
     HandlingModel.description = HandlingDescription;
 
+    // Match the gateway's rendered order with the Classified card before the item summary.
+    auto& PackInspector = InspectableGraph->objects.at("item:pack-fixture:inspector");
+    auto PackDescription = std::make_shared<magritte::Description>(*PackInspector.description);
+    auto& PackFields = PackDescription->children;
+    const auto Slots = std::find_if(PackFields.begin(), PackFields.end(),
+        [](const auto& Field) { return Field->id == "item:pack-fixture:inspector:slots:section"; });
+    if (!TestTrue(TEXT("The pack fixture has a section to render as a set card"), Slots != PackFields.end()))
+    {
+        return false;
+    }
+    auto Classified = std::make_shared<magritte::Description>(**Slots);
+    Classified->properties["label"] = magritte::Value("Fixture Classified Set");
+    Classified->properties["metadata:ciCard"] = magritte::Value("classifiedSet");
+    *Slots = Classified;
+    std::rotate(PackFields.begin(), Slots, Slots + 1);
+    auto Summary = std::make_shared<magritte::Description>();
+    Summary->id = "itemSummary";
+    Summary->properties["priority"] = magritte::Value(std::int64_t(5));
+    PackDescription->children.push_back(Summary);
+    PackInspector.description = PackDescription;
+    PackInspector.values[Summary->id] = magritte::Value("A wearable piece of equipment.");
+
     const auto User = FCFMagritteBinding::Find(InspectableGraph, OriginalUser->ObjectId());
     const auto Inventory = User->Follow("profile")->Follow("inventory");
     const auto Gear = Inventory->Follow("gear");
@@ -958,6 +983,14 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             }
             BeginCleanup(Renderer);
 
+            const auto BaselineY = [](const STextBlock& Text)
+            {
+                const auto& Geometry = Text.GetPaintSpaceGeometry();
+                const float Scale = Geometry.GetAccumulatedLayoutTransform().GetScale();
+                const auto FontMeasure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+                return Geometry.LocalToAbsolute(FVector2D(0.0, Geometry.GetLocalSize().Y)).Y
+                    + FontMeasure->GetBaseline(Text.GetFont(), Scale);
+            };
             const auto Inspector = Shell->GetInspectorWidgetForTest();
             const auto StatsGrid = Inspector ? FindTag(Inspector.ToSharedRef(), TEXT("InventoryWeaponCoreStats")) : nullptr;
             if (TestTrue(TEXT("The weapon inspector has a widget"), Inspector.IsValid()))
@@ -1005,6 +1038,8 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                         TestTrue(TEXT("The unit is smaller and dimmer than the value"),
                             Unit->GetFont().Size < Value->GetFont().Size
                             && Unit->GetColorAndOpacity().GetSpecifiedColor().A < Tint.A);
+                        TestTrue(TEXT("Handling reload shares a baseline with its seconds suffix"),
+                            FMath::IsNearlyEqual(BaselineY(*Value), BaselineY(*Unit), .1));
                     }
                     CheckFalloffPlot(Card, true);
                     TestFalse(TEXT("The handling meters have no numeric score labels"),
@@ -1054,6 +1089,8 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                             Label->GetPaintSpaceGeometry().GetLocalSize().X + .5 >= Label->GetDesiredSize().X);
                         TestEqual(TEXT("The stat retains its unit"), Unit->GetText().ToString(), FString(Units[Index]));
                         TestTrue(TEXT("The unit font is smaller than the value font"), Unit->GetFont().Size < Value->GetFont().Size);
+                        TestTrue(FString::Printf(TEXT("%s shares a baseline with %s"), Labels[Index], Units[Index]),
+                            FMath::IsNearlyEqual(BaselineY(*Value), BaselineY(*Unit), .1));
                         if (Index == 1)
                         {
                             TestEqual(TEXT("Reload time rounds to one decimal place"), Value->GetText().ToString(), FString(TEXT("1.7")));
@@ -1144,12 +1181,14 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
         LegacyInspector.values.erase(RelayInspectorId + ":falloff:section");
         const auto LegacySidearm = FCFMagritteBinding::Find(LegacyGraph, Weapons[1].ObjectId());
 
+        const auto ClassifiedPack = Gear->Related("equippedGear", 6)[1];
         FString EquippedIdentifier;
         Shell->SetSlotPickerSource([&](const FCFMagritteBinding&)
         {
             FCIInventorySlotPicker Picker;
             Picker.Choices = {{TEXT("equipped"), FText::FromString(TEXT("Pathfinder Carbine")), true, Weapons[2]},
-                {TEXT("reserve"), FText::FromString(TEXT("Relay Sidearm")), false, LegacySidearm}};
+                {TEXT("reserve"), FText::FromString(TEXT("Relay Sidearm")), false, LegacySidearm},
+                {TEXT("classified"), FText::FromString(TEXT("Classified Backpack")), false, ClassifiedPack}};
             Picker.Equip = [&](const FString& Identifier) { EquippedIdentifier = Identifier; return true; };
             return TOptional<FCIInventorySlotPicker>(MoveTemp(Picker));
         });
@@ -1172,6 +1211,26 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
         TestTrue(TEXT("Cancelling leaves the equipped item alone"), EquippedIdentifier.IsEmpty());
         Press(EKeys::Enter);
         Press(EKeys::Down);
+        Press(EKeys::Down);
+        Widget->Tick(Geometry, .5, .2f);
+        const auto PackWidget = Shell->GetInspectorWidgetForTest();
+        const auto SetCard = PackWidget ? FindTag(PackWidget.ToSharedRef(), TEXT("InventoryClassifiedSet")) : nullptr;
+        if (TestTrue(TEXT("The classified inspector renders a set card"), SetCard.IsValid()))
+        {
+            const auto CardParent = SetCard->GetParentWidget();
+            const auto Content = CardParent ? CardParent->GetParentWidget() : nullptr;
+            if (TestTrue(TEXT("The inspector has a summary and set heading above the card"),
+                Content && Content->GetChildren()->Num() >= 3))
+            {
+                auto* Children = Content->GetChildren();
+                TestTrue(TEXT("The item comment is first under the identity card"),
+                    ContainsText(Children->GetChildAt(0), TEXT("A wearable piece of equipment.")));
+                TestTrue(TEXT("The set name and card immediately follow the item comment"),
+                    ContainsText(Children->GetChildAt(1), TEXT("Fixture Classified Set"))
+                    && Children->GetChildAt(2) == CardParent);
+            }
+        }
+        Press(EKeys::Up);
         TestEqual(TEXT("The inspector follows the highlighted weapon before equipping"),
             Shell->GetInspectorLabelForTest().ToString(), FString(TEXT("Relay Sidearm")));
         Widget->Tick(Geometry, .6, .2f);

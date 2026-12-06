@@ -26,6 +26,7 @@
 #include "Containers/StaticArray.h"
 #include "Components/WidgetSwitcher.h"
 #include "Engine/TextureRenderTarget2D.h"
+#include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/PlatformTime.h"
 #include "InputCoreTypes.h"
@@ -3846,7 +3847,16 @@ private:
             auto UnitFont = ValueFont;
             UnitFont.Size *= 14.f / 22.f;
             const auto Tint = InventoryTheme.Get()->TextTint;
-            Line->AddSlot().AutoWidth().VAlign(VAlign_Bottom).Padding(1.f, 0.f, 0.f, 1.f)
+            // Bottom alignment needs the difference in descenders to match the text baselines.
+            const auto UnitPadding = TAttribute<FMargin>::CreateLambda([this, ValueFont, UnitFont]
+            {
+                const float Scale = InspectorScale > 0.f ? InspectorScale : 1.f;
+                const auto FontMeasure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+                const float DescentDifference = FontMeasure->GetBaseline(UnitFont, Scale)
+                    - FontMeasure->GetBaseline(ValueFont, Scale);
+                return FMargin(1.f, 0.f, 0.f, DescentDifference / Scale);
+            });
+            Line->AddSlot().AutoWidth().VAlign(VAlign_Bottom).Padding(UnitPadding)
             [
                 SNew(STextBlock).Text(FText::FromString(Unit)).Font(UnitFont)
                 .ColorAndOpacity(Tint.CopyWithNewOpacity(Tint.A * .55f))
@@ -4423,8 +4433,10 @@ private:
                         }
                         else if (const auto Text = InspectorValue(Inspector->Read(*Field)); !Text.IsEmpty())
                         {
-                            Content->AddSlot().AutoHeight().Padding(0.f, 6.f, 0.f, 0.f)
-                            [InspectorText(Text, Theme->LabelFont, true)];
+                            // The item summary belongs under the identity card, before any detail card.
+                            Content->InsertSlot(Field->id == "itemSummary" ? 0 : INDEX_NONE)
+                                .AutoHeight().Padding(0.f, 6.f, 0.f, 0.f)
+                                [InspectorText(Text, Theme->LabelFont, true)];
                         }
                     }
                 }
