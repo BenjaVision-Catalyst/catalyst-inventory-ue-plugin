@@ -60,6 +60,8 @@ void UCIWeaponToolRow::BindItem(const FCFMagritteBinding& Item)
 
 TArray<UCIWeaponToolRow::FStat> UCIWeaponToolRow::ReadStats(const FCFMagritteBinding& Item)
 {
+    const auto Kind = CIInventoryRowData::Read(Item, "presentationKind").ToString();
+    const bool bWeapon = Kind == TEXT("weapon");
     TArray<FStat> Result;
     for (const auto& Stat : Item.Related("comparisonStats", 8))
     {
@@ -81,7 +83,7 @@ TArray<UCIWeaponToolRow::FStat> UCIWeaponToolRow::ReadStats(const FCFMagritteBin
     if (Result.IsEmpty())
     {
         auto StatsCard = CIInventoryRowData::Card(Item, "stats");
-        if (!StatsCard && CIInventoryRowData::Read(Item, "presentationKind").ToString() == TEXT("mod"))
+        if (!StatsCard && Kind == TEXT("mod"))
         {
             StatsCard = CIInventoryRowData::Card(Item, "primary");
             if (!StatsCard)
@@ -138,8 +140,14 @@ TArray<UCIWeaponToolRow::FStat> UCIWeaponToolRow::ReadStats(const FCFMagritteBin
             Stat.Label = LOCTEXT("MagazineAbbreviation", "MAG");
             Stat.Id = TEXT("magazineCapacity");
         }
+        else if (bWeapon && (Name.Equals(TEXT("Fire rate"), ESearchCase::IgnoreCase)
+            || Name.Equals(TEXT("Rate of Fire"), ESearchCase::IgnoreCase)
+            || Name.Equals(TEXT("RPM"), ESearchCase::IgnoreCase)))
+        {
+            Stat.Id = TEXT("roundsPerMinute");
+        }
     }
-    if (Damage)
+    if (Damage && !bWeapon)
     {
         for (int32 Index = 0; Index < Result.Num(); ++Index)
         {
@@ -160,7 +168,7 @@ TArray<UCIWeaponToolRow::FStat> UCIWeaponToolRow::ReadStats(const FCFMagritteBin
             }
         }
     }
-    if (CIInventoryRowData::Read(Item, "presentationKind").ToString() == TEXT("weapon"))
+    if (bWeapon)
     {
         const auto CardStat = [&Item, &Result](const char* Key, const FText& Label)
         {
@@ -174,7 +182,7 @@ TArray<UCIWeaponToolRow::FStat> UCIWeaponToolRow::ReadStats(const FCFMagritteBin
             return FStat{Id, Label, Value, LOCTEXT("MissingWeaponValue", "—")};
         };
         return {CardStat("damagePerShot", LOCTEXT("DamageAbbreviation", "DMG")),
-            CardStat("damagePerSecond", LOCTEXT("DpsAbbreviation", "DPS")),
+            CardStat("roundsPerMinute", LOCTEXT("RpmAbbreviation", "RPM")),
             CardStat("magazineCapacity", LOCTEXT("MagazineAbbreviation", "MAG"))};
     }
     return Result;
@@ -254,7 +262,7 @@ void UCIWeaponToolRow::RefreshStats()
         {
             Display = CIInventoryRowData::FormatCompactNumber(*Stat.Value);
         }
-        else if (Stat.Value && Stat.Id == TEXT("magazineCapacity"))
+        else if (Stat.Value && (Stat.Id == TEXT("magazineCapacity") || Stat.Id == TEXT("roundsPerMinute")))
         {
             FNumberFormattingOptions Formatting;
             Formatting.SetMaximumFractionalDigits(0);

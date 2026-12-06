@@ -808,7 +808,7 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
         PagedRecord.values[Id] = MoveTemp(Value);
     };
     AddField("damagePerShot", magritte::Value("403809.5"));
-    AddField("damagePerSecond", magritte::Value("605714.25"));
+    AddField("roundsPerMinute", magritte::Value(std::int64_t(90)));
     AddField("magazineCapacity", magritte::Value(std::int64_t(7)));
     PagedDescription->children = magritte::DescriptionChildren(MoveTemp(Fields));
     PagedRecord.description = PagedDescription;
@@ -825,8 +825,8 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             auto* Children = Stats->GetChildren();
             TestTrue(TEXT("The paged card displays compact damage first"),
                 ContainsText(Children->GetChildAt(0), TEXT("DMG")) && ContainsText(Children->GetChildAt(0), TEXT("404K")));
-            TestTrue(TEXT("The paged card displays compact DPS second"),
-                ContainsText(Children->GetChildAt(1), TEXT("DPS")) && ContainsText(Children->GetChildAt(1), TEXT("606K")));
+            TestTrue(TEXT("The paged card displays integer RPM second"),
+                ContainsText(Children->GetChildAt(1), TEXT("RPM")) && ContainsText(Children->GetChildAt(1), TEXT("90")));
             TestTrue(TEXT("The paged card displays the integer magazine count third"),
                 ContainsText(Children->GetChildAt(2), TEXT("MAG")) && ContainsText(Children->GetChildAt(2), TEXT("7")));
         }
@@ -838,9 +838,13 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             TestEqual(TEXT("The weapon title uses regular weight"), Font.TypefaceFontName, FName(TEXT("Regular")));
         }
         Row->BindItem(Weapons.Last());
-        if (const auto LegacyStats = FindTag(Widget, TEXT("InventoryWeaponRowStats")))
+        const auto LegacyStats = FindTag(Widget, TEXT("InventoryWeaponRowStats"));
+        if (TestTrue(TEXT("The full inspector card contributes only DMG, RPM and MAG"),
+            LegacyStats && LegacyStats->GetChildren()->Num() == 3))
         {
-            TestEqual(TEXT("The full inspector card contributes only DMG, DPS and MAG"), LegacyStats->GetChildren()->Num(), 3);
+            const auto Rpm = LegacyStats->GetChildren()->GetChildAt(1);
+            TestTrue(TEXT("Older profiles supply RPM from the inspector fire rate"),
+                ContainsText(Rpm, TEXT("RPM")) && ContainsText(Rpm, TEXT("600")));
             TestFalse(TEXT("The weapon card omits headshot damage"), ContainsText(Widget, TEXT("HEADSHOT DAMAGE")));
         }
     }
