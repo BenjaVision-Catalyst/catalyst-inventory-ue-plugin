@@ -985,9 +985,26 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
                     TestTrue(TEXT("Weapon Handling has a group heading immediately above its card"), bHeadingPrecedesCard);
                     TestFalse(TEXT("The card body has no duplicate heading"), ContainsText(Card, TEXT("Weapon Handling")));
                     for (const TCHAR* Label : {TEXT("Accuracy"), TEXT("Stability"),
-                        TEXT("Reload Time:"), TEXT("1.7s"), TEXT("Damage Drop Off"), TEXT("0"), TEXT("100.5m")})
+                        TEXT("Reload Time:"), TEXT("Damage Drop Off"), TEXT("0"), TEXT("100.5m")})
                     {
                         TestTrue(FString::Printf(TEXT("The handling card contains %s"), Label), ContainsText(Card, Label));
+                    }
+                    const auto Reload = FindTag(Card, TEXT("InventoryHandlingReloadStat"));
+                    if (TestTrue(TEXT("Weapon Handling shows reload as a stat"), Reload.IsValid()))
+                    {
+                        const auto Label = StaticCastSharedRef<STextBlock>(Reload->GetChildren()->GetChildAt(0));
+                        const auto Line = Reload->GetChildren()->GetChildAt(1);
+                        const auto Value = StaticCastSharedRef<STextBlock>(Line->GetChildren()->GetChildAt(0));
+                        const auto Unit = StaticCastSharedRef<STextBlock>(Line->GetChildren()->GetChildAt(1));
+                        const auto Tint = Label->GetColorAndOpacity().GetSpecifiedColor();
+                        TestEqual(TEXT("Handling reload uses the theme text tint"),
+                            Value->GetColorAndOpacity().GetSpecifiedColor(), Tint);
+                        TestEqual(TEXT("Handling reload rounds to one decimal"), Value->GetText().ToString(),
+                            FString(TEXT("1.7")));
+                        TestEqual(TEXT("Handling reload shows seconds"), Unit->GetText().ToString(), FString(TEXT("s")));
+                        TestTrue(TEXT("The unit is smaller and dimmer than the value"),
+                            Unit->GetFont().Size < Value->GetFont().Size
+                            && Unit->GetColorAndOpacity().GetSpecifiedColor().A < Tint.A);
                     }
                     CheckFalloffPlot(Card, true);
                     TestFalse(TEXT("The handling meters have no numeric score labels"),

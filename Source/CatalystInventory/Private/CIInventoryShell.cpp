@@ -3836,6 +3836,25 @@ private:
         return InspectorValue(Data);
     }
 
+    TSharedRef<SWidget> BuildInspectorStatValue(
+        const FText& Value, const FString& Unit, const FSlateFontInfo& ValueFont) const
+    {
+        auto Line = SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth()[InspectorText(Value, ValueFont)];
+        if (!Unit.IsEmpty())
+        {
+            auto UnitFont = ValueFont;
+            UnitFont.Size *= 14.f / 22.f;
+            const auto Tint = InventoryTheme.Get()->TextTint;
+            Line->AddSlot().AutoWidth().VAlign(VAlign_Bottom).Padding(1.f, 0.f, 0.f, 1.f)
+            [
+                SNew(STextBlock).Text(FText::FromString(Unit)).Font(UnitFont)
+                .ColorAndOpacity(Tint.CopyWithNewOpacity(Tint.A * .55f))
+            ];
+        }
+        return Line;
+    }
+
     TSharedPtr<SWidget> BuildWeaponHandlingCard(const FCFMagritteBinding& Inspector)
     {
         TOptional<double> Accuracy, Stability;
@@ -3936,16 +3955,11 @@ private:
             ValueFont.Size = Theme->LabelFont.Size;
             Body->AddSlot().AutoHeight()
             [
-                SNew(SHorizontalBox)
+                SNew(SHorizontalBox).Tag(TEXT("InventoryHandlingReloadStat"))
                 + SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 5.f, 0.f)
                 [InspectorText(NSLOCTEXT("Inventory", "WeaponHandlingReload", "Reload Time:"), Theme->LabelFont)]
                 + SHorizontalBox::Slot().AutoWidth()
-                [
-                    SNew(STextBlock)
-                    .Text(FText::Format(NSLOCTEXT("Inventory", "WeaponHandlingSeconds", "{0}s"), ReloadTime))
-                    .Font(ValueFont)
-                    .ColorAndOpacity(FSlateColor(Theme->InspectorStatAccent))
-                ]
+                [BuildInspectorStatValue(ReloadTime, TEXT("s"), ValueFont)]
             ];
         }
         if (Plot)
@@ -3964,8 +3978,6 @@ private:
         const auto* Theme = InventoryTheme.Get();
         auto ValueFont = Theme->InspectorTitleFont;
         ValueFont.Size = 22;
-        auto UnitFont = ValueFont;
-        UnitFont.Size = 14;
         auto Grid = SNew(SVerticalBox).Tag(TEXT("InventoryWeaponCoreStats"));
         TSharedPtr<SHorizontalBox> Row;
         int32 Index = 0;
@@ -3976,22 +3988,11 @@ private:
                 Row = SNew(SHorizontalBox);
                 Grid->AddSlot().AutoHeight().Padding(0.f, Index == 0 ? 0.f : 4.f, 0.f, 0.f)[Row.ToSharedRef()];
             }
-            auto ValueLine = SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().AutoWidth()
-                [SNew(STextBlock).Text(Value).Font(ValueFont).ColorAndOpacity(FLinearColor::White)];
-            if (!Unit.IsEmpty())
-            {
-                ValueLine->AddSlot().AutoWidth().VAlign(VAlign_Bottom).Padding(1.f, 0.f, 0.f, 1.f)
-                [
-                    SNew(STextBlock).Text(FText::FromString(Unit)).Font(UnitFont)
-                    .ColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, .55f))
-                ];
-            }
             Row->AddSlot().FillWidth(1.f).Padding(0.f, 0.f, 6.f, 0.f)
             [
                 SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight()[InspectorText(Label, Theme->LabelFont)]
-                + SVerticalBox::Slot().AutoHeight()[ValueLine]
+                + SVerticalBox::Slot().AutoHeight()[BuildInspectorStatValue(Value, Unit, ValueFont)]
             ];
             ++Index;
         };
