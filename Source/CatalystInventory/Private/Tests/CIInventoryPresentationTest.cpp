@@ -12,6 +12,7 @@
 #include "CIInventoryProfile.h"
 #include "CIInventoryTile.h"
 #include "CIInventoryView.h"
+#include "CIWeaponToolRow.h"
 #include "Components/NamedSlot.h"
 #include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
@@ -792,6 +793,56 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
     if (!TestEqual(TEXT("Populate the melee, off-hand and ranged slots"), Weapons.Num(), 3))
     {
         return false;
+    }
+
+    // Reproduce a paged row whose stats arrive without an inspector.
+    const auto PagedGraph = std::make_shared<magritte::Graph>(*InspectableGraph);
+    auto& PagedRecord = PagedGraph->objects.at(Weapons.Last().ObjectId());
+    auto PagedDescription = std::make_shared<magritte::Description>(*PagedRecord.description);
+    auto Fields = PagedDescription->orderedChildren();
+    const auto AddField = [&](const char* Id, magritte::Value Value)
+    {
+        auto Field = std::make_shared<magritte::Description>();
+        Field->id = Id;
+        Fields.push_back(Field);
+        PagedRecord.values[Id] = MoveTemp(Value);
+    };
+    AddField("damagePerShot", magritte::Value("403809.5"));
+    AddField("damagePerSecond", magritte::Value("605714.25"));
+    AddField("magazineCapacity", magritte::Value(std::int64_t(7)));
+    PagedDescription->children = magritte::DescriptionChildren(MoveTemp(Fields));
+    PagedRecord.description = PagedDescription;
+    PagedRecord.values.erase("inspector");
+    const auto PagedWeapon = FCFMagritteBinding::Find(PagedGraph, Weapons.Last().ObjectId());
+    if (TestTrue(TEXT("The paged weapon fixture has no inspector"), PagedWeapon && !PagedWeapon->Follow("inspector")))
+    {
+        TStrongObjectPtr<UCIWeaponToolRow> Row(NewObject<UCIWeaponToolRow>());
+        Row->BindItem(*PagedWeapon);
+        const auto Widget = Row->TakeWidget();
+        const auto Stats = FindTag(Widget, TEXT("InventoryWeaponRowStats"));
+        if (TestTrue(TEXT("A paged weapon shows exactly three stat columns"), Stats && Stats->GetChildren()->Num() == 3))
+        {
+            auto* Children = Stats->GetChildren();
+            TestTrue(TEXT("The paged card displays compact damage first"),
+                ContainsText(Children->GetChildAt(0), TEXT("DMG")) && ContainsText(Children->GetChildAt(0), TEXT("404K")));
+            TestTrue(TEXT("The paged card displays compact DPS second"),
+                ContainsText(Children->GetChildAt(1), TEXT("DPS")) && ContainsText(Children->GetChildAt(1), TEXT("606K")));
+            TestTrue(TEXT("The paged card displays the integer magazine count third"),
+                ContainsText(Children->GetChildAt(2), TEXT("MAG")) && ContainsText(Children->GetChildAt(2), TEXT("7")));
+        }
+        const auto Title = FindTag(Widget, TEXT("InventoryWeaponRowTitle"));
+        if (TestTrue(TEXT("The weapon row shows an item title"), Title.IsValid()))
+        {
+            const auto Font = StaticCastSharedPtr<STextBlock>(Title)->GetFont();
+            TestEqual(TEXT("The title uses the gear brand font size"), Font.Size, GetDefault<UCIGearRowTheme>()->BrandFontSize);
+            TestEqual(TEXT("The weapon title uses regular weight"), Font.TypefaceFontName, FName(TEXT("Regular")));
+        }
+        Row->BindItem(Weapons.Last());
+        if (const auto LegacyStats = FindTag(Widget, TEXT("InventoryWeaponRowStats")))
+        {
+            TestEqual(TEXT("The full inspector card contributes only DMG, DPS and MAG"), LegacyStats->GetChildren()->Num(), 3);
+            TestFalse(TEXT("The weapon card omits headshot damage"), ContainsText(Widget, TEXT("HEADSHOT DAMAGE")));
+        }
     }
 
     const auto Resources = Inventory->Follow("resources");

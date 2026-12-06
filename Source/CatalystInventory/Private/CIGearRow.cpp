@@ -100,7 +100,7 @@ void UCIGearRow::RefreshDetails()
     const auto& Style = GetGearTheme();
     Title->ClearChildren();
     auto ManufacturerFont = Style.CountFont;
-    ManufacturerFont.Size = 14.f;
+    ManufacturerFont.Size = Style.BrandFontSize;
     const FName Slot = GearSlot.IsNone() ? FallbackIconIdentifier : GearSlot;
     auto* SlotArt = Style.GearSlotIcons.FindRef(Slot.ToString()).Get();
     if (!SlotArt && Slot == TEXT("Chest"))

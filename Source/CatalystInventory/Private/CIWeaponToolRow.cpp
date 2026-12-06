@@ -160,6 +160,23 @@ TArray<UCIWeaponToolRow::FStat> UCIWeaponToolRow::ReadStats(const FCFMagritteBin
             }
         }
     }
+    if (CIInventoryRowData::Read(Item, "presentationKind").ToString() == TEXT("weapon"))
+    {
+        const auto CardStat = [&Item, &Result](const char* Key, const FText& Label)
+        {
+            const FString Id(UTF8_TO_TCHAR(Key));
+            auto Value = CIInventoryRowData::Number(CIInventoryRowData::ReadValue(Item, Key));
+            if (!Value)
+            {
+                const auto* Legacy = Result.FindByPredicate([&Id](const FStat& Stat) { return Stat.Id == Id; });
+                Value = Legacy ? Legacy->Value : TOptional<double>();
+            }
+            return FStat{Id, Label, Value, LOCTEXT("MissingWeaponValue", "—")};
+        };
+        return {CardStat("damagePerShot", LOCTEXT("DamageAbbreviation", "DMG")),
+            CardStat("damagePerSecond", LOCTEXT("DpsAbbreviation", "DPS")),
+            CardStat("magazineCapacity", LOCTEXT("MagazineAbbreviation", "MAG"))};
+    }
     return Result;
 }
 
@@ -205,9 +222,14 @@ void UCIWeaponToolRow::RefreshDetails()
     [
         SNew(SBox).WidthOverride(Style.ConsumableSize).HAlign(HAlign_Left)[ConsumableWidget]
     ];
+    auto TitleFont = Style.LabelFont;
+    if (PresentationKind == TEXT("weapon"))
+    {
+        TitleFont.Size = Style.BrandFontSize;
+    }
     Title->AddSlot().FillWidth(1.f).VAlign(VAlign_Center)
     [
-        SNew(STextBlock).Text(Label).Font(Style.LabelFont).ColorAndOpacity(Style.TextTint)
+        SNew(STextBlock).Tag(TEXT("InventoryWeaponRowTitle")).Text(Label).Font(TitleFont).ColorAndOpacity(Style.TextTint)
         .OverflowPolicy(ETextOverflowPolicy::Ellipsis).ToolTipText(Label)
     ];
     PopulateRowIndicators(*Indicators);
@@ -292,7 +314,7 @@ float UCIWeaponToolRow::GetHeaderHeight() const
 TSharedRef<SWidget> UCIWeaponToolRow::BuildInventoryContent()
 {
     SAssignNew(Title, SHorizontalBox);
-    SAssignNew(StatWidgets, SHorizontalBox);
+    SAssignNew(StatWidgets, SHorizontalBox).Tag(TEXT("InventoryWeaponRowStats"));
     SAssignNew(Indicators, SHorizontalBox);
     RefreshDetails();
 

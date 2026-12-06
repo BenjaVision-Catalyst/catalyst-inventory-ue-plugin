@@ -39,6 +39,9 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Row")
     FSlateFontInfo StatLabelFont;
 
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Row", meta = (ClampMin = "1.0"))
+    float BrandFontSize = 14.f;
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Row")
     FSlateFontInfo LevelFont;
 
