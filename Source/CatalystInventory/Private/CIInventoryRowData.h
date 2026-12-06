@@ -64,6 +64,32 @@ inline FText LegacyNumberLabel(const magritte::Value& Data)
         {
             Text[Index] = TEXT('k');
         }
+
+        if (Text[Index] != TEXT('%') || !FChar::IsDigit(Text[Index - 1]))
+        {
+            continue;
+        }
+
+        // Legacy gateways send percentages as invariant text, including mode-specific labels.
+        int32 Start = Index - 1;
+        while (Start > 0 && (FChar::IsDigit(Text[Start - 1]) || Text[Start - 1] == TEXT('.')))
+        {
+            --Start;
+        }
+        if (Start > 0 && (Text[Start - 1] == TEXT('+') || Text[Start - 1] == TEXT('-')))
+        {
+            --Start;
+        }
+
+        const FString Token = Text.Mid(Start, Index - Start);
+        double Percentage;
+        if (LexTryParseString(Percentage, *Token) && FMath::IsFinite(Percentage))
+        {
+            const FString Label = CIInventoryNumber::Format(Percentage / 100.0,
+                {.bAlwaysSign = Token[0] == TEXT('+'), .bPercent = true}).ToString();
+            Text = Text.Left(Start) + Label + Text.Mid(Index + 1);
+            Index = Start + Label.Len() - 1;
+        }
     }
     return FText::FromString(MoveTemp(Text));
 }
@@ -119,8 +145,7 @@ inline FText FormatNumberLabel(const magritte::Description& Field, const magritt
             return LegacyNumberLabel(Data);
         }
 
-        const int32 Decimals = *Style == "percent" ? 1
-            : *Style == "points" && *Magnitude != FMath::TruncToDouble(*Magnitude) ? 2 : 0;
+        const int32 Decimals = *Style == "points" && *Magnitude != FMath::TruncToDouble(*Magnitude) ? 2 : 0;
         const auto NumberText = CIInventoryNumber::Format(*Magnitude, {
             .MinimumDecimals = Decimals, .MaximumDecimals = Decimals,
             .bAlwaysSign = *Signed && *Magnitude > 0.0, .bPercent = *Style == "percent",

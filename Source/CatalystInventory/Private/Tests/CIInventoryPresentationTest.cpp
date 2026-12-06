@@ -858,6 +858,23 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
     TestEqual(TEXT("Cached labels from old gateways use lowercase k"),
         CIInventoryRowData::FormatNumberLabel(magritte::Description(), magritte::Value("+1.6K/s")).ToString(), FString(TEXT("+1.6k/s")));
 
+    TestEqual(TEXT("Whole percentages omit the fractional digit"),
+        CIInventoryNumber::Format(0.05, {.bPercent = true}).ToString(), FString(TEXT("5%")));
+    TestEqual(TEXT("Percentages omit the fractional digit after rounding to a whole number"),
+        CIInventoryNumber::Format(0.1996, {.bPercent = true}).ToString(), FString(TEXT("20%")));
+
+    NumberLabel.properties["metadata:ciNumberLabels"] = magritte::Value(magritte::Value::Array{
+        magritte::Value(magritte::Value::Array{magritte::Value(0.2014), magritte::Value("percent"),
+            magritte::Value(""), magritte::Value("PvE "), magritte::Value(true)}),
+        magritte::Value(magritte::Value::Array{magritte::Value(-0.1996), magritte::Value("percent"),
+            magritte::Value(""), magritte::Value("PvP "), magritte::Value(true)})});
+    const FString ExpectedPercentages(TEXT("PvE +20.1% / PvP -20%"));
+    TestEqual(TEXT("Inspector and classified labels format signed percentage magnitudes"),
+        CIInventoryRowData::FormatNumberLabel(NumberLabel, {}).ToString(), ExpectedPercentages);
+    TestEqual(TEXT("Cached percentage labels follow the same rounding rule"),
+        CIInventoryRowData::LegacyNumberLabel(magritte::Value("PvE +20.14% / PvP -20.0%")).ToString(),
+        ExpectedPercentages);
+
     const auto Resources = Inventory->Follow("resources");
     if (TestTrue(TEXT("The catalog includes resource stacks"), Resources.IsSet()))
     {
@@ -999,7 +1016,8 @@ bool FCIInventoryCatalogWeaponsTest::RunTest(const FString&)
             }
             const auto Chart = Plot.ToSharedRef();
             TestFalse(TEXT("The falloff plot has no percentage labels"),
-                ContainsText(Chart, FText::AsPercent(0.0).ToString()) || ContainsText(Chart, FText::AsPercent(1.0).ToString()));
+                ContainsText(Chart, CIInventoryNumber::Format(0.0, {.bPercent = true}).ToString())
+                || ContainsText(Chart, CIInventoryNumber::Format(1.0, {.bPercent = true}).ToString()));
             const auto& ChartGeometry = Chart->GetPaintSpaceGeometry();
             const FVector2D Size(ChartGeometry.GetLocalSize());
             const FVector2D Start = ChartGeometry.LocalToAbsolute({1.0, 1.0});

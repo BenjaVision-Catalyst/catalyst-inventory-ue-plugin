@@ -20,15 +20,18 @@ inline FText Format(double Value, const FFormat& Style = {})
 {
     const bool bCompact = Style.CompactDecimals != INDEX_NONE && FMath::Abs(Value) >= 1000.0;
     FNumberFormattingOptions Options;
-    Options.SetMinimumFractionalDigits(bCompact ? Style.CompactDecimals : Style.MinimumDecimals);
-    Options.SetMaximumFractionalDigits(bCompact ? Style.CompactDecimals : Style.MaximumDecimals);
     Options.SetRoundingMode(ERoundingMode::HalfFromZero);
     Options.SetAlwaysSign(Style.bAlwaysSign);
 
     if (Style.bPercent)
     {
+        Options.SetMinimumFractionalDigits(0);
+        Options.SetMaximumFractionalDigits(1);
         return FText::AsPercent(Value, &Options);
     }
+
+    Options.SetMinimumFractionalDigits(bCompact ? Style.CompactDecimals : Style.MinimumDecimals);
+    Options.SetMaximumFractionalDigits(bCompact ? Style.CompactDecimals : Style.MaximumDecimals);
     const FText Number = FText::AsNumber(bCompact ? Value / 1000.0 : Value, &Options);
     return bCompact
         ? FText::Format(NSLOCTEXT("CatalystInventory", "ThousandsLowercase", "{0}k"), Number)
