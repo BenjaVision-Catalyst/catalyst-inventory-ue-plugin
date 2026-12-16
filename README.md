@@ -144,3 +144,16 @@ wheel or controller navigation when the choices exceed the panel height.
 
 The optional [Catalyst Gear plugin](Gear/CatalystGear/README.md) opens and equips
 owned gear through the signed-in Users editor session.
+
+## Optional stock ACF integration
+
+The [CatalystInventoryACF](ACF/CatalystInventoryACF) plugin belongs to Inventory. Stage it as a sibling Unreal plugin in hosts that use Ascent Combat Framework. The presentation plugin and Gear editor do not require ACF. The [stock qualification](Tests/StockACF) runs in ThatGame's isolated composition host.
+
+* Inventory owns quantity representation, capacity checks and operations on ACF entries. Ordinary items use their authored ACF limits of 1 through 255. Equipment and consumables that depend on the native count must keep native entries. A reserve of 2,000 can be held as twenty stacks of 100. That occupies twenty slots.
+* For exceptional balances, author an ACF item with a maximum stack of one and an instanced UCILargeQuantityFragment. Configure its Capacity from the item definition. Each live entry has its own GUID, one fragment and an exact positive int64 quantity. The fragment is for items whose consumers understand the quantity. The host must never read the native Count as the balance or apply native count-based operations to individual units.
+* AddStack, Split and Combine are authority-side C++ operations. Re-read the current entry by GUID and supply expected balances. A partial transfer preserves both identities. An exhausted source is removed by ACF. Use live-instance ACF inventory transfers for pickups. Reconstructing a pickup from class and count discards the balance.
+* Gear supplies equippable definitions and uses Inventory. The host supplies project configuration, presentation and player workflows. A fragment is runtime item state. Persistent ownership and confirmed loadout changes still belong to the authenticated services. No currency or trade service is introduced here.
+
+After ACF deserializes an inventory, call UCILargeQuantityFragment::RegisterLoadedQuantities on the server before use. Reject an invalid restoration. The stock 4.6 archive restored the GUID and amount in our test but left its fragment registration list empty. Calling ACF's public registration API through this hook twice left exactly one registration. Test network delivery separately. The hook assumes the current fragment layout. Import legacy Count-based saves through a versioned migration before reading them with the new item classes.
+
+This is a qualification plugin. Before game deployment, prove network delivery including loaded entries, reconcile saved identities and amounts, validate old saves and exercise the game UI, pickup, capacity and concurrent transaction paths. A successful local archive round trip alone cannot establish network or service persistence.

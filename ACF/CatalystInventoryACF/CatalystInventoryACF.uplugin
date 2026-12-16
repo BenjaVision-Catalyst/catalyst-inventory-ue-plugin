@@ -1,0 +1,15 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1",
+  "FriendlyName": "Catalyst Inventory for ACF",
+  "Description": "Optional ACF item and inventory integration for Catalyst Inventory.",
+  "Category": "Catalyst",
+  "CanContainContent": false,
+  "Plugins": [
+    { "Name": "AscentCombatFramework", "Enabled": true }
+  ],
+  "Modules": [
+    { "Name": "CatalystInventoryACF", "Type": "Runtime", "LoadingPhase": "Default" }
+  ]
+}
