@@ -85,6 +85,23 @@ int32 UCIReserveEquipmentComponent::AdmitItem(const FInventoryItem& Item, bool b
     return AddInventoryItemWithOptions(Item, bEquip, bMerge);
 }
 
+int32 UCIReserveEquipmentComponent::GrantReserve(TSubclassOf<UACFItem> Type, int32 Requested, bool bEquip)
+{
+    if (!IsReserve(Type) || Requested <= 0) return 0;
+    return AdmitItem(FInventoryItem(FBaseItem(Type, Requested)), bEquip, true);
+}
+
+bool UCIReserveEquipmentComponent::SpendReserve(FGuid Target, int32 ExpectedCount, int32 Requested)
+{
+    if (!GetOwner() || !GetOwner()->HasAuthority() || bAdmittingReserve || bTransferring
+        || !Target.IsValid() || Requested <= 0 || Requested > ExpectedCount || !HasValidReserves()) return false;
+
+    FInventoryItem Live;
+    if (!GetItemByGuid(Target, Live) || !IsReserve(Live.ItemClass) || Live.Count != ExpectedCount) return false;
+    RemoveItem(Live, Requested);
+    return true;
+}
+
 int32 UCIReserveEquipmentComponent::AddToReserve(FGuid Target, int32 Requested)
 {
     FInventoryItem Entry;

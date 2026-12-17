@@ -16,7 +16,17 @@ public:
 
     bool IsReserve(TSubclassOf<UACFItem> Type) const;
     bool HasValidReserves() const;
+    UFUNCTION(BlueprintPure, Category = "Inventory|Reserves")
     int32 ReserveSpace(TSubclassOf<UACFItem> Type) const;
+    // Game-owned changes use these authority calls. ACF actions retain their
+    // inherited equipment path. Never debit a second time for a stock action.
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Inventory|Reserves")
+    int32 GrantReserve(TSubclassOf<UACFItem> Type, int32 Requested, bool bEquip = false);
+
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Inventory|Reserves")
+    bool SpendReserve(FGuid Target, int32 ExpectedCount, int32 Requested);
+
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Inventory|Reserves")
     int32 AddToReserve(FGuid Target, int32 Requested);
 
     // Server grant. For transfers use ACF MoveItemsFromInventory so the

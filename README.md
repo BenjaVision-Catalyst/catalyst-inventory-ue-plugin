@@ -167,10 +167,14 @@ The optional UCIReserveEquipmentComponent belongs in the ACF character's existin
 | Inventory operation | Contract |
 | --- | --- |
 | ReserveSpace | Recompute headroom, including a free slot for the first entry. An existing entry needs no spare slot. |
-| AdmitItem | Authority grant. Reject forced new entries for reserves. Merge through ACF and return the quantity accepted. Use this result for settlement. |
+| GrantReserve | Grant by opted-in type. Return the count actually admitted. |
+| SpendReserve | For game-owned costs only, require the live GUID, expected balance and a positive affordable amount. Reject stale requests. |
+| AdmitItem | General authority grant. Reject forced new entries for reserves. Merge through ACF and return the quantity accepted. Use this result for settlement. |
 | AddToReserve | Validate the existing GUID and route through the same capacity check. |
 | MoveItemsFromInventory | For reserve transfers validate the requested identity and quantity against current source storage. ACF debits the accepted count. |
 | HasValidReserves | Check structural integrity after load and before exposing an inventory. Duplicate types, invalid GUIDs or nonpositive balances block admission and bulk collapse. Investigate the source before reconciliation. |
+
+GrantReserve, AddToReserve and SpendReserve are authority-only Blueprint calls with server-side checks. They do not send a network request. Resolve the owner and validate the gameplay reason on the server before calling them. The expected count detects a changed balance, not replay after a later refill. Use transaction identities in any retryable service workflow. ACF's own consumption still enters the same component through RemoveItem. Never call SpendReserve a second time for it.
 
 The virtual Internal_AddItem uses Super to create the native entry and ACF's protected ChangeEntry and notification hooks to extend it. Creation may expose an intermediate notification at the byte limit. Both collapse RPC overrides protect opted-in entries. Ordinary grants retain stock behaviour.
 

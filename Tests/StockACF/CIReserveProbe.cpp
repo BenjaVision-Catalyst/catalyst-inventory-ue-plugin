@@ -87,7 +87,7 @@ UCIReserveProbeEquipment* FCIProbePair::Configure(ACIReserveProbePawn* Pawn, int
 
 bool FCIProbePair::Equip(UCIReserveProbeEquipment& Equipment)
 {
-    Equipment.AddItemToInventoryByClass(UCIReserveProbeItem::StaticClass(), 2000, true);
+    if (Equipment.GrantReserve(UCIReserveProbeItem::StaticClass(), 2000, true) != 2000) return false;
     Equipment.AddItemToInventoryByClass(UCIProbePrimary::StaticClass(), 1, true);
     Equipment.AddItemToInventoryByClass(UCIProbeSecondary::StaticClass(), 1, true);
     return Equipment.GetInventory().Num() == 3;
