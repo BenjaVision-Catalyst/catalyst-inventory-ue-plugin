@@ -40,7 +40,7 @@ public:
     void SetCloseAction(FSimpleDelegate Action);
     void SetPagedSources(TFunction<void(bool)> Resources, FCIInventoryInspectorSource Inspector);
     void SetInventoryProfile(const TOptional<FCFMagritteBinding>& Profile);
-    void RefreshGridNavigation();
+    void RefreshGridNavigation(TOptional<float> ResourceOffset = {});
     void SetSlotPickerSource(FCIInventorySlotPickerSource Source);
     bool HasResourceInteraction() const;
     void SetResourceActions(FCIInventoryResourceActions Actions);

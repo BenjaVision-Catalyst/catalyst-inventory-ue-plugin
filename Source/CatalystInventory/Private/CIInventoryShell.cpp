@@ -5272,11 +5272,15 @@ void UCIInventoryShell::SetInventoryProfile(const TOptional<FCFMagritteBinding>&
     }
 }
 
-void UCIInventoryShell::RefreshGridNavigation()
+void UCIInventoryShell::RefreshGridNavigation(TOptional<float> ResourceOffset)
 {
     if (Shell)
     {
         Shell->RefreshGridNavigation();
+        if (ResourceOffset)
+        {
+            Shell->RestoreResourceScrollOffset(ResourceOffset);
+        }
     }
 }
 

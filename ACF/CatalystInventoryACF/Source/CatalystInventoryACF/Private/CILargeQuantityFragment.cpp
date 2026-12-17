@@ -1,6 +1,7 @@
 #include "CILargeQuantityFragment.h"
 
 #include "Components/ACFInventoryComponent.h"
+#include "Components/ACFEquipmentComponent.h"
 #include "Items/ACFItem.h"
 #include "Modules/ModuleManager.h"
 #include "Net/UnrealNetwork.h"
@@ -78,6 +79,86 @@ void UCILargeQuantityFragment::AttachToClientItem()
     {
         Inventory->OnInventoryChanged.AddUniqueDynamic(this, &ThisClass::AttachToClientItem);
     }
+}
+
+bool UCILargeQuantityFragment::IsManaged(TSubclassOf<UACFItem> Type)
+{
+    return Type && Fragment(Type.GetDefaultObject());
+}
+
+int64 UCILargeQuantityFragment::Units(const FInventoryItem& Entry)
+{
+    if (!IsManaged(Entry.ItemClass))
+    {
+        return Entry.Count;
+    }
+    auto* Value = Fragment(Entry.Item);
+    return Value && Entry.Count == 1 ? Value->Quantity : 0;
+}
+
+int64 UCILargeQuantityFragment::Limit(TSubclassOf<UACFItem> Type)
+{
+    if (!Type)
+    {
+        return 0;
+    }
+    auto* Item = Type.GetDefaultObject();
+    auto* Value = Fragment(Item);
+    return Value ? Value->Capacity : Item->GetItemInfo().MaxInventoryStack;
+}
+
+bool UCILargeQuantityFragment::Adjust(UACFInventoryComponent& Inventory, FGuid Id, int64 Expected, int64 Delta)
+{
+    FInventoryItem Entry;
+    auto* Value = Resolve(Inventory, Id, Expected, Entry);
+    if (!Value || !Delta || Delta < -Expected || Delta > Value->Capacity - Expected)
+    {
+        return false;
+    }
+    if (Delta == -Expected)
+    {
+        Inventory.RemoveItem(Entry, 1);
+        return !Inventory.GetItemByGuid(Id, Entry);
+    }
+    Value->Quantity += Delta;
+    Inventory.OnInventoryChanged.Broadcast();
+    return true;
+}
+
+bool UCILargeQuantityFragment::CollectBalance(UACFEquipmentComponent& Inventory,
+    UACFInventoryComponent& Storage, FGuid Id)
+{
+    FInventoryItem Entry;
+    if (&Inventory == &Storage || !Inventory.GetOwner() || !Inventory.GetOwner()->HasAuthority()
+        || !Storage.GetItemByGuid(Id, Entry) || !Resolve(Storage, Id, Units(Entry), Entry)
+        || Entry.Item->GetItemInfo().ItemWeight != 0.f
+        || Inventory.GetCurrentInventoryTotalWeight() >= Inventory.GetMaxInventoryWeight())
+    {
+        return false;
+    }
+    const int64 Amount = Units(Entry);
+    for (const auto& Candidate : Inventory.GetInventory())
+    {
+        if (Candidate.ItemClass != Entry.ItemClass)
+        {
+            continue;
+        }
+        FInventoryItem Target;
+        auto* Credit = Resolve(Inventory, Candidate.GetItemGuid(), Units(Candidate), Target);
+        if (Credit && Amount <= Credit->Capacity - Credit->Quantity)
+        {
+            Credit->Quantity += Amount;
+            if (!Adjust(Storage, Id, Amount, -Amount))
+            {
+                Credit->Quantity -= Amount;
+                return false;
+            }
+            Inventory.OnInventoryChanged.Broadcast();
+            return true;
+        }
+    }
+    Inventory.MoveItemsFromInventory({Entry}, &Storage);
+    return !Storage.GetItemByGuid(Id, Entry);
 }
 
 bool UCILargeQuantityFragment::RegisterLoadedQuantities(UACFInventoryComponent& Inventory)

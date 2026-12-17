@@ -4,6 +4,8 @@
 #include "Items/ACFItemFragment.h"
 #include "CILargeQuantityFragment.generated.h"
 
+struct FInventoryItem;
+class UACFEquipmentComponent;
 class UACFInventoryComponent;
 class UACFItem;
 
@@ -24,6 +26,14 @@ public:
     int64 Capacity = MAX_int64;
 
     int64 GetQuantity() const { return Quantity; }
+
+    static bool IsManaged(TSubclassOf<UACFItem> Type);
+    static int64 Units(const FInventoryItem& Entry);
+    static int64 Limit(TSubclassOf<UACFItem> Type);
+
+    // Authority only. Negative changes may retire the entry.
+    static bool Adjust(UACFInventoryComponent& Inventory, FGuid Id, int64 Expected, int64 Delta);
+    static bool CollectBalance(UACFEquipmentComponent& Inventory, UACFInventoryComponent& Storage, FGuid Id);
 
     // Authority only. Capacity comes from the item's authored fragment.
     // Call after ACF has reconstructed the inventory on load, before exposing it to players.

@@ -190,7 +190,7 @@ UCIResourceTile* MakeResourceTile(UCFSpanGrid& Grid, const FCFMagritteBinding& I
 }
 
 bool CollectGridUpdates(UCFSpanGrid& Grid, const FCFMagritteBinding& Before, const FCFMagritteBinding& After,
-    TArray<FTileUpdate>& Updates, TArray<FResourceAppend>* Appends)
+    TArray<FTileUpdate>& Updates, TArray<FResourceAppend>* Appends, bool& bInsertBeforeTail)
 {
     TArray<UCIInventoryTile*> Tiles;
     for (auto* Child : Grid.GetAllChildren())
@@ -221,10 +221,11 @@ bool CollectGridUpdates(UCFSpanGrid& Grid, const FCFMagritteBinding& Before, con
         const auto& Old = OldGroups[GroupIndex];
         const auto& New = NewGroups[GroupIndex];
         if (Old.Label != New.Label || (!Appends && Old.Fields != New.Fields)
-            || Old.Items.Num() > New.Items.Num() || (bAppending && !Old.Items.IsEmpty()))
+            || Old.Items.Num() > New.Items.Num())
         {
             return false;
         }
+        bInsertBeforeTail |= bAppending && !Old.Items.IsEmpty();
         for (int32 ItemIndex = 0; ItemIndex < Old.Items.Num(); ++ItemIndex)
         {
             if (!Tiles.IsValidIndex(TileIndex))
@@ -380,6 +381,8 @@ bool UCIInventoryView::UpdateMountedInventory(const FCFMagritteBinding& Binding)
     TArray<FTileUpdate> Updates;
     TArray<FResourceAppend> ResourceAppends;
     UCFSpanGrid* ResourceGrid = nullptr;
+    UNamedSlot* ResourceSlot = nullptr;
+    TOptional<FCFMagritteBinding> ReflowResources;
     for (int32 Index = 0; Index < Descriptions.Num(); ++Index)
     {
         if (!SameDescription(*SectionDescriptions[Index], *Descriptions[Index]))
@@ -405,9 +408,20 @@ bool UCIInventoryView::UpdateMountedInventory(const FCFMagritteBinding& Binding)
             {
                 ResourceGrid = Grid;
             }
-            if (!CollectGridUpdates(*Grid, *Before, *After, Updates, bResources ? &ResourceAppends : nullptr))
+            const int32 FirstUpdate = Updates.Num();
+            bool bInsertBeforeTail = false;
+            if (!CollectGridUpdates(*Grid, *Before, *After, Updates, bResources ? &ResourceAppends : nullptr,
+                bInsertBeforeTail))
             {
                 return false;
+            }
+            // A page can grow an earlier group while later groups already have
+            // tiles. Preserve the mounted shell and rebuild only this section.
+            if (bInsertBeforeTail)
+            {
+                Updates.RemoveAt(FirstUpdate, Updates.Num() - FirstUpdate, EAllowShrinking::No);
+                ResourceSlot = Slot;
+                ReflowResources = After;
             }
         }
         else if (!SameItemContent(*Before, *After))
@@ -426,7 +440,18 @@ bool UCIInventoryView::UpdateMountedInventory(const FCFMagritteBinding& Binding)
             Update.Tile->Icon = FindItemIcon(Update.Tile->GetArtDefinitionIdentifier());
         }
     }
-    if (ResourceGrid && !ResourceAppends.IsEmpty())
+    if (ReflowResources)
+    {
+        auto* Shell = GetInventoryShell();
+        const float Offset = ResourceGrid->GetScrollOffset();
+        ResourceSlot->SetContent(FCIInventorySection(*ReflowResources, TileTheme, ItemIcons, bHalfSize, Shell != nullptr)
+            .AsView({*WidgetTree, ViewState.ToSharedRef()}));
+        if (Shell)
+        {
+            Shell->RefreshGridNavigation(Offset);
+        }
+    }
+    else if (ResourceGrid && !ResourceAppends.IsEmpty())
     {
         const auto Existing = Updates.FindByPredicate([](const FTileUpdate& Update) { return Update.Tile->IsA<UCIResourceTile>(); });
         auto* Theme = Existing ? Cast<UCIInventoryTileTheme>(Existing->Tile->Theme) : nullptr;
