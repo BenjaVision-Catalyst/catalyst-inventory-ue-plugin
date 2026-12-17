@@ -35,7 +35,49 @@ namespace
 void UCILargeQuantityFragment::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(UCILargeQuantityFragment, EntryId);
     DOREPLIFETIME(UCILargeQuantityFragment, Quantity);
+}
+
+void UCILargeQuantityFragment::PostRepNotifies()
+{
+    Super::PostRepNotifies();
+    AttachToClientItem();
+}
+
+void UCILargeQuantityFragment::AttachToClientItem()
+{
+    auto* Owner = GetTypedOuter<AActor>();
+    if (!Owner || Owner->HasAuthority() || !EntryId.IsValid())
+    {
+        return;
+    }
+    TInlineComponentArray<UACFInventoryComponent*> Inventories(Owner);
+    for (auto* Inventory : Inventories)
+    {
+        FInventoryItem Entry;
+        if (!Inventory->GetItemByGuid(EntryId, Entry) || !Entry.Item)
+        {
+            continue;
+        }
+        for (auto& Slot : Entry.Item->Fragments)
+        {
+            if (Slot && Slot->GetClass() == GetClass())
+            {
+                Slot = this;
+                for (auto* Candidate : Inventories)
+                {
+                    Candidate->OnInventoryChanged.RemoveDynamic(this, &ThisClass::AttachToClientItem);
+                }
+                return;
+            }
+        }
+    }
+    // The inventory delta may arrive after the subobject.
+    for (auto* Inventory : Inventories)
+    {
+        Inventory->OnInventoryChanged.AddUniqueDynamic(this, &ThisClass::AttachToClientItem);
+    }
 }
 
 bool UCILargeQuantityFragment::RegisterLoadedQuantities(UACFInventoryComponent& Inventory)
@@ -59,6 +101,7 @@ bool UCILargeQuantityFragment::RegisterLoadedQuantities(UACFInventoryComponent& 
         {
             return false;
         }
+        Value->EntryId = Entry.GetItemGuid();
         Values.Add(Value);
     }
     const auto Registered = Inventory.GetRegisteredFragments();
@@ -88,6 +131,7 @@ FGuid UCILargeQuantityFragment::AddStack(UACFInventoryComponent& Inventory, TSub
     {
         return {};
     }
+    Value->EntryId = Entry.GetItemGuid();
     Value->Quantity = Units;
     return Inventory.AddInventoryItemWithOptions(Entry, false, false) == 1 ? Entry.GetItemGuid() : FGuid();
 }

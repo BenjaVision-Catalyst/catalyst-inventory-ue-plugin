@@ -19,6 +19,17 @@ UCIProofBalance::UCIProofBalance()
     Fragments.Add(CreateDefaultSubobject<UCILargeQuantityFragment>(TEXT("Balance")));
 }
 
+UCIProofReserve::UCIProofReserve()
+{
+    auto Info = GetItemInfo();
+    Info.ItemWeight = 0.f;
+    Info.MaxInventoryStack = 1;
+    SetItemDescriptor(Info);
+    auto* Reserve = CreateDefaultSubobject<UCILargeQuantityFragment>(TEXT("Reserve"));
+    Reserve->Capacity = 2000;
+    Fragments.Add(Reserve);
+}
+
 UCIProofConsumable::UCIProofConsumable()
 {
     auto Info = GetItemInfo();
@@ -113,6 +124,15 @@ bool CIProbeQuantities(UWorld& World)
     CI_VERIFY(Units(*Inventory, Full) == MAX_int64);
     CI_VERIFY(!FStack::Combine(*Inventory, Id, Amount, Full, MAX_int64, 1));
     CI_VERIFY(Units(*Inventory, Id) == Amount && Units(*Inventory, Full) == MAX_int64);
+
+    // Verify the stock consumer boundary without overriding native count or equip behaviour.
+    Inventory->SetMaxInventorySlots(3);
+    auto* Reserve = UCIProofReserve::StaticClass();
+    CI_VERIFY(!FStack::AddStack(*Inventory, Reserve, 2001).IsValid());
+    const FGuid ReserveId = FStack::AddStack(*Inventory, Reserve, 2000);
+    CI_VERIFY(Units(*Inventory, ReserveId) == 2000 && Inventory->GetAvailableSlots() == 0);
+    CI_VERIFY(Inventory->GetTotalCountOfItemsByClass(Reserve) == 1);
+    UE_LOG(LogTemp, Display, TEXT("CIProof one reserve entry: fragment=2000 native total=1"));
 
     auto* Supplies = Container(World);
     CI_VERIFY(!FStack::AddStack(*Supplies, UCIProofConsumable::StaticClass(), 2000).IsValid());

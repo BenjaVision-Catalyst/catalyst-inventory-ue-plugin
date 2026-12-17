@@ -14,6 +14,10 @@ class CATALYSTINVENTORYACF_API UCILargeQuantityFragment : public UACFItemFragmen
     GENERATED_BODY()
 
 public:
+    // ACF moves live fragments from their item to the owning actor on insertion.
+    // The resulting path is not a matching default subobject path on the client.
+    virtual bool IsNameStableForNetworking() const override { return false; }
+    virtual void PostRepNotifies() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
     UPROPERTY(EditDefaultsOnly, Category = "Inventory", meta = (ClampMin = "256"))
@@ -30,6 +34,14 @@ public:
         FGuid Target, int64 ExpectedTarget, int64 Units);
 
 private:
+    // ACF rebuilds a local item per FastArray entry. Its live fragment is a
+    // separate replicated subobject, so associate by inventory GUID, never by slot.
+    UPROPERTY(Replicated)
+    FGuid EntryId;
+
+    UFUNCTION()
+    void AttachToClientItem();
+
     UPROPERTY(SaveGame, Replicated)
     int64 Quantity = 1;
 };
