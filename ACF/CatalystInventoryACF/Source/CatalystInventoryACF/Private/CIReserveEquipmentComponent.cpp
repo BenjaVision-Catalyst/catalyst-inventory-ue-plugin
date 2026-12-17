@@ -91,6 +91,20 @@ int32 UCIReserveEquipmentComponent::GrantReserve(TSubclassOf<UACFItem> Type, int
     return AdmitItem(FInventoryItem(FBaseItem(Type, Requested)), bEquip, true);
 }
 
+bool UCIReserveEquipmentComponent::GrantCraftOutput(const FBaseItem& Output, FInventoryItem& Granted)
+{
+    if (!IsReserve(Output.ItemClass) || Output.Count <= 0) return false;
+    TGuardValue<bool> FullGrant(bRequireFullGrant, true);
+    const int32 Before = GetTotalCountOfItemsByClass(Output.ItemClass);
+    const int32 Added = GrantReserve(Output.ItemClass, Output.Count);
+    if (Added <= 0 || !FindFirstItemOfClassInInventory(Output.ItemClass, Granted)) return false;
+    if (Added == Output.Count && Granted.Count == Before + Added
+        && CapacityFor.IsBound() && CapacityFor.Execute(Output.ItemClass) >= Granted.Count) return true;
+
+    if (Granted.Count > Before) RemoveItem(Granted, FMath::Min(Added, Granted.Count - Before));
+    return false;
+}
+
 bool UCIReserveEquipmentComponent::SpendReserve(FGuid Target, int32 ExpectedCount, int32 Requested)
 {
     if (!GetOwner() || !GetOwner()->HasAuthority() || bAdmittingReserve || bTransferring
@@ -124,7 +138,7 @@ int32 UCIReserveEquipmentComponent::Internal_AddItem(const FBaseItem& Request, b
 
     TGuardValue<bool> Guard(bAdmittingReserve, true);
     const int32 Accepted = FMath::Min(Request.Count, ReserveSpace(Request.ItemClass));
-    if (Accepted <= 0) return 0;
+    if (Accepted <= 0 || (bRequireFullGrant && Accepted != Request.Count)) return 0;
 
     TArray<FInventoryItem> Entries;
     GetAllItemsOfClassInInventory(Request.ItemClass, Entries);

@@ -4,6 +4,7 @@
 #include "Game/ACFGameMode.h"
 #include "GameFramework/PlayerController.h"
 #include "Items/ACFItem.h"
+#include "ACFCraftRecipeDataAsset.h"
 #include "CIQuantityNetwork.generated.h"
 
 class UACFStorageComponent;
@@ -32,6 +33,14 @@ class ACITradeController : public APlayerController
     GENERATED_BODY()
 public:
     ACITradeController();
+
+    UFUNCTION()
+    void CountCraft(const FACFCraftingRecipe& Recipe);
+    int32 Crafts = 0;
+
+    UFUNCTION()
+    void ReduceCapacityOnGrant(const FBaseItem& Added);
+    int32 GrantNotifications = 0;
 };
 
 UCLASS()

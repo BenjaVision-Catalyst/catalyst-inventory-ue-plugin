@@ -57,6 +57,32 @@ namespace
         }
         return true;
     }
+
+    bool CanPay(UCIReserveEquipmentComponent& Inventory, const FACFCraftingRecipe& Recipe, float Cost)
+    {
+        return ValidCost(Cost) && Cost <= Inventory.GetCurrentCurrencyAmount()
+            && HasInputs(Inventory, Recipe.RequiredItems);
+    }
+
+    bool Eligible(UCIReserveEquipmentComponent& Inventory, const FACFCraftingRecipe& Recipe, float Cost)
+    {
+        return CanPay(Inventory, Recipe, Cost)
+            && CanDeliver(Inventory, Recipe.OutputItem.ItemClass, Recipe.OutputItem.Count);
+    }
+}
+
+bool UCITradeStation::CanCraftForInventory(const FACFCraftingRecipe& Recipe, APawn* Pawn) const
+{
+    if (!IsValid(Pawn)) return false;
+    auto* Inventory = Cast<UCIReserveEquipmentComponent>(GetPawnEquipment(Pawn));
+    if (!Inventory || !Inventory->HasValidReserves() || GetPawnCurrencyComponent(Pawn) != Inventory) return false;
+    for (const auto& Offered : GetCraftableRecipes())
+    {
+        if (!Matches(Offered, Recipe)) continue;
+        return Eligible(*Inventory, Offered, GetVendorPriceMultiplierOnSell() * Offered.CraftingCost)
+            && (Inventory->IsReserve(Offered.OutputItem.ItemClass) || CanPawnCraftItem(Offered, Pawn));
+    }
+    return false;
 }
 
 bool UCITradeStation::CanReceive(TSubclassOf<UACFItem> Type, int32 Count)
@@ -129,10 +155,28 @@ void UCIItemsManagerComponent::CraftItem_Implementation(const FACFCraftingRecipe
     {
         if (!Matches(Offered, Recipe)) continue;
         const float Cost = Station->GetVendorPriceMultiplierOnSell() * Offered.CraftingCost;
-        if (!ValidCost(Cost) || !(Cost <= Inventory->GetCurrentCurrencyAmount())
-            || !HasInputs(*Inventory, Offered.RequiredItems)
-            || !CanDeliver(*Inventory, Offered.OutputItem.ItemClass, Offered.OutputItem.Count)) return;
-        Super::CraftItem_Implementation(Offered, Pawn, Station);
+        if (!Eligible(*Inventory, Offered, Cost)) return;
+        const auto& Output = Offered.OutputItem;
+        if (!Inventory->IsReserve(Output.ItemClass))
+        {
+            Super::CraftItem_Implementation(Offered, Pawn, Station);
+            return;
+        }
+
+        // Stock CanPawnCraftItem uses the byte descriptor. Secure the full
+        // managed output before debiting anything. Grant notifications can
+        // run callbacks, so recheck payment and undo any incomplete grant.
+        FInventoryItem Granted;
+        if (!Inventory->GrantCraftOutput(Output, Granted)) return;
+        if (!CanPay(*Inventory, Offered, Cost))
+        {
+            Inventory->RemoveItem(Granted, Output.Count);
+            return;
+        }
+
+        Inventory->RemoveCurrency(Cost);
+        Inventory->ConsumeItems(Offered.RequiredItems);
+        OnItemCrafted.Broadcast(Offered);
         return;
     }
 }

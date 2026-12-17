@@ -37,6 +37,19 @@ ACITradeController::ACITradeController()
     CreateDefaultSubobject<UCIItemsManagerComponent>(TEXT("Items Manager"));
 }
 
+void ACITradeController::CountCraft(const FACFCraftingRecipe& Recipe)
+{
+    ++Crafts;
+}
+
+void ACITradeController::ReduceCapacityOnGrant(const FBaseItem& Added)
+{
+    if (Added.ItemClass != UCIReserveProbeItem::StaticClass()) return;
+    ++GrantNotifications;
+    auto* Inventory = GetPawn()->FindComponentByClass<UCIReserveProbeEquipment>();
+    Inventory->CapacityFor.BindLambda([](TSubclassOf<UACFItem>) { return 1998; });
+}
+
 ACIQuantityNetMode::ACIQuantityNetMode()
 {
     PlayerControllerClass = ACITradeController::StaticClass();
@@ -56,9 +69,11 @@ UCITradeMaterial::UCITradeMaterial()
 #define CI_TRADE_CHECK(Condition) do { if (!(Condition)) { UE_LOG(LogTemp, Error, TEXT("CITrade failed line %d"), __LINE__); return false; } } while (false)
 static bool CheckTrade(ACIReserveProbePawn& Pawn, UCIReserveProbeEquipment& Inventory)
 {
-    auto* Manager = Pawn.GetController()->FindComponentByClass<UCIItemsManagerComponent>();
+    auto* Controller = CastChecked<ACITradeController>(Pawn.GetController());
+    auto* Manager = Controller->FindComponentByClass<UCIItemsManagerComponent>();
     auto* Shop = Pawn.GetWorld()->SpawnActor<AActor>();
     CI_TRADE_CHECK(Manager && Shop);
+    Manager->OnItemCrafted.AddDynamic(Controller, &ACITradeController::CountCraft);
     auto* Station = NewObject<UCITradeStation>(Shop);
     Station->RegisterComponent();
     CI_TRADE_CHECK(Station->GetVendorCurrencyComp() == Station);
@@ -140,20 +155,23 @@ static bool CheckTrade(ACIReserveProbePawn& Pawn, UCIReserveProbeEquipment& Inve
     CI_TRADE_CHECK(Inventory.HasEnoughItemsOfType(Recipe.RequiredItems)
         && Station->GetPawnCurrency(&Pawn) >= Recipe.CraftingCost * Station->GetVendorPriceMultiplierOnSell());
     CI_TRADE_CHECK(StockSpace == -1741 && !Station->CanPawnCraftItem(Recipe, &Pawn));
+    CI_TRADE_CHECK(Station->CanCraftForInventory(Recipe, &Pawn));
+    CI_TRADE_CHECK(!Station->CanCraftForInventory(Forged, &Pawn));
+    Inventory.OnItemAdded.AddDynamic(Controller, &ACITradeController::ReduceCapacityOnGrant);
+    // Simulate a capacity change between eligibility and actual admission.
+    Inventory.CapacityFor.BindLambda([Calls = 0](TSubclassOf<UACFItem>) mutable {
+        return ++Calls == 1 ? 2000 : 1998;
+    });
     Station->CraftItem(Recipe, &Pawn);
-    CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
-    // Separate control, not a replacement craft. Use the existing ACF grant
-    // path then restore the fixture before testing the next slot count.
-    CI_TRADE_CHECK(Inventory.GrantReserve(Type, 4) == 4 && Inventory.GetAvailableSlots() == 0);
-    CI_TRADE_CHECK(Check(2000, 8, 94, 12, 106));
-    CI_TRADE_CHECK(Inventory.SpendReserve(Stock.GetItemGuid(), 2000, 4));
-    CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
-    UE_LOG(LogTemp, Display, TEXT("CITrade zero slots Gear=4 stock=%d craft refused without debit, grant retained GUID"), StockSpace);
-    Inventory.SetMaxInventorySlots(3);
-    // ACF's own descriptor preflight can reject a valid Gear limit.
+    CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106) && Controller->Crafts == 0);
+    Inventory.CapacityFor.BindLambda([](TSubclassOf<UACFItem>) { return 2000; });
+    CI_TRADE_CHECK(Controller->GrantNotifications == 0);
+    // This time Gear changes from an actual ACF grant notification.
     Station->CraftItem(Recipe, &Pawn);
+    CI_TRADE_CHECK(Controller->GrantNotifications == 1 && Controller->Crafts == 0);
     CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
-    Inventory.SetMaxInventorySlots(12);
+    Inventory.OnItemAdded.RemoveDynamic(Controller, &ACITradeController::ReduceCapacityOnGrant);
+    Inventory.CapacityFor.BindLambda([](TSubclassOf<UACFItem>) { return 2000; });
     auto Repeated = Recipe;
     Repeated.RequiredItems.Add(FBaseItem(Material, 6));
     auto* Other = NewObject<UACFCraftRecipeDataAsset>(Shop);
@@ -172,13 +190,27 @@ static bool CheckTrade(ACIReserveProbePawn& Pawn, UCIReserveProbeEquipment& Inve
     CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
     Inventory.CapacityFor.BindLambda([](TSubclassOf<UACFItem>) { return 2000; });
     Station->CraftItem(Recipe, &Pawn);
-    CI_TRADE_CHECK(Check(2000, 5, 87, 12, 106));
+    CI_TRADE_CHECK(Check(2000, 5, 87, 12, 106) && Inventory.GetAvailableSlots() == 0);
+    CI_TRADE_CHECK(Controller->Crafts == 1 && !Station->CanCraftForInventory(Recipe, &Pawn));
     Station->CraftItem(Recipe, &Pawn);
     Station->UpgradeItem(Input, &Pawn);
     CI_TRADE_CHECK(Check(2000, 5, 87, 12, 106));
+    CI_TRADE_CHECK(Controller->Crafts == 1 && Inventory.GetAvailableSlots() == 0);
+    UE_LOG(LogTemp, Display, TEXT("CITrade zero slots 1996->2000 materials=5 currency=87 crafts=1 same GUID repeat refused"));
     Station->SellItemsToVendor(Stock, &Pawn, 1);
     Station->UpgradeItem(Input, &Pawn);
     CI_TRADE_CHECK(Check(2000, 4, 85, 13, 105));
+    // Ordinary outputs still settle through ACF's inherited implementation.
+    FACFCraftingRecipe Ordinary;
+    Ordinary.OutputItem = FBaseItem(Material, 1);
+    Ordinary.RequiredItems = {FBaseItem(Type, 1)};
+    Ordinary.CraftingCost = 1;
+    auto* OrdinaryAsset = NewObject<UACFCraftRecipeDataAsset>(Shop);
+    OrdinaryAsset->SetCraftingRecipe(Ordinary);
+    Station->AddRecipe(OrdinaryAsset);
+    CI_TRADE_CHECK(Station->CanCraftForInventory(Ordinary, &Pawn));
+    Station->CraftItem(Ordinary, &Pawn);
+    CI_TRADE_CHECK(Check(1999, 5, 84, 13, 105) && Controller->Crafts == 2);
     Manager->SetActiveStation(nullptr);
     Shop->Destroy();
     UE_LOG(LogTemp, Display, TEXT("CITrade passed buy sell craft upgrade and rejection balances"));
@@ -354,6 +386,12 @@ void ACIQuantityNetProbe::Confirm_Implementation(int32 Stage)
         if (!StartTrade()) FPlatformMisc::RequestExitWithStatus(false, 1);
         break;
     case 10:
+        if (Subject->GetEquipmentComponent()->GetAvailableSlots() != 0
+            || CastChecked<ACITradeController>(GetOwner())->Crafts != 3)
+        {
+            FPlatformMisc::RequestExitWithStatus(false, 1);
+            return;
+        }
         UE_LOG(LogTemp, Display, TEXT("CINet passed"));
         GetWorld()->GetAuthGameMode<ACIQuantityNetMode>()->bPassed = true;
         FinishProbe();
@@ -447,9 +485,10 @@ bool ACIQuantityNetProbe::StartTrade()
 {
     auto* Inventory = CastChecked<UCIReserveProbeEquipment>(Subject->GetEquipmentComponent());
     Inventory->CapacityFor.BindLambda([](TSubclassOf<UACFItem>) { return 2000; });
-    Inventory->SetMaxInventorySlots(12);
+    Inventory->SetMaxInventorySlots(4);
     Inventory->SetCurrency(300);
     Inventory->AddItemToInventoryByClass(UCITradeMaterial::StaticClass(), 6, false);
+    if (Inventory->GetAvailableSlots() != 0) return false;
     Shop = GetWorld()->SpawnActor<ACITradeShop>();
     if (!Shop) return false;
     Shop->Station->SetCurrency(100);
@@ -467,6 +506,9 @@ bool ACIQuantityNetProbe::ObserveTrade()
     auto* Inventory = Subject->GetEquipmentComponent();
     auto* Station = Shop->Station.Get();
     const auto Type = UCIReserveProbeItem::StaticClass();
+    auto* Reserves = CastChecked<UCIReserveProbeEquipment>(Inventory);
+    // Supply the same confirmed Gear fixture value to the client view.
+    Reserves->CapacityFor.BindLambda([](TSubclassOf<UACFItem>) { return 2000; });
     const auto Recipes = Station->GetCraftableRecipes();
     if (Recipes.Num() != 1) return false;
     FInventoryItem Offer, Live;
@@ -480,6 +522,7 @@ bool ACIQuantityNetProbe::ObserveTrade()
         || Inventory->GetTotalCountOfItemsByClass(UCITradeMaterial::StaticClass()) != Materials[TradeStage]
         || Inventory->GetCurrentCurrencyAmount() != Wallet[TradeStage]
         || Station->GetCurrentCurrencyAmount() != Till[TradeStage]) return false;
+    if (Station->CanCraftForInventory(Recipes[0], Subject) != (Live.Count <= 1996)) return false;
     UE_LOG(LogTemp, Display, TEXT("CITrade client stage=%d units=%d materials=%d wallet=%d stock=%d till=%d"),
         TradeStage, Live.Count, Materials[TradeStage], Wallet[TradeStage], Offer.Count, Till[TradeStage]);
     // Reliable calls on the same controller. A rejected request must leave the

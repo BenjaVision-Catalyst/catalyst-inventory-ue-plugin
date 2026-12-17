@@ -13,10 +13,14 @@ class CATALYSTINVENTORYACF_API UCITradeStation : public UACFCraftingComponent
 {
     GENERATED_BODY()
 public:
+    // Display eligibility only. The server resolves its own offer again.
+    UFUNCTION(BlueprintPure, Category = "Inventory|Crafting")
+    bool CanCraftForInventory(const FACFCraftingRecipe& Recipe, APawn* Pawn) const;
+
     bool CanReceive(TSubclassOf<UACFItem> Type, int32 Count);
 };
 
-/** Install as the controller's single ACF items manager. ACF owns settlement. */
+/** Install as the controller's single ACF items manager. Only managed reserve recipes use Inventory settlement. */
 UCLASS(ClassGroup = (Inventory), meta = (BlueprintSpawnableComponent))
 class CATALYSTINVENTORYACF_API UCIItemsManagerComponent : public UACFItemsManagerComponent
 {

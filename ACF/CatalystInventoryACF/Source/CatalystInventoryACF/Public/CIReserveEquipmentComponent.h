@@ -29,6 +29,10 @@ public:
     UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Inventory|Reserves")
     int32 AddToReserve(FGuid Target, int32 Requested);
 
+    // Refuse partial admission and undo the output if grant callbacks
+    // invalidate capacity before settlement.
+    bool GrantCraftOutput(const FBaseItem& Output, FInventoryItem& Granted);
+
     // Server grant. For transfers use ACF MoveItemsFromInventory so the
     // source is debited by the actual accepted count.
     int32 AdmitItem(const FInventoryItem& Item, bool bEquip, bool bMerge);
@@ -47,6 +51,7 @@ protected:
         FGameplayTag EquipSlot) override;
 
 private:
+    bool bRequireFullGrant = false;
     bool bTransferring = false;
     bool bAdmittingReserve = false;
 };
