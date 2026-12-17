@@ -1,13 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameFramework/GameModeBase.h"
+#include "Game/ACFGameMode.h"
 #include "CIQuantityNetwork.generated.h"
 
 class UACFStorageComponent;
 
 UCLASS()
-class ACIQuantityNetMode : public AGameModeBase
+class ACIQuantityNetMode : public AACFGameMode
 {
     GENERATED_BODY()
 public:
@@ -42,6 +42,13 @@ private:
     UFUNCTION(Client, Reliable)
     void FinishProbe();
 
+    UPROPERTY(Replicated)
+    TObjectPtr<class ACIReserveProbePawn> Subject;
+
+    bool StartReserve();
+    bool AdvanceReserve();
+    bool ObserveReserve();
+    FGuid SharedId, PrimaryId, SecondaryId;
     int32 Step = 0;
     double Started = 0;
     FGuid Second;

@@ -1,9 +1,11 @@
 #include "CIQuantityNetwork.h"
 #include "CIQuantityProbe.h"
+#include "CIReserveProbe.h"
 #include "CILargeQuantityFragment.h"
 #include "Components/ACFStorageComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
@@ -55,6 +57,7 @@ ACIQuantityNetProbe::ACIQuantityNetProbe()
 void ACIQuantityNetProbe::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(ACIQuantityNetProbe, Subject);
     DOREPLIFETIME(ACIQuantityNetProbe, Original);
     DOREPLIFETIME(ACIQuantityNetProbe, bRestored);
 }
@@ -105,6 +108,20 @@ void ACIQuantityNetProbe::Tick(float DeltaSeconds)
     }
     if (GetNetMode() != NM_Client || !Original.IsValid()) return;
     if (!Started) Started = Now;
+    if (Step >= 4)
+    {
+        if (Step <= 9 && ObserveReserve())
+        {
+            Confirm(Step++);
+            Started = Now;
+        }
+        else if (Now - Started > 10)
+        {
+            UE_LOG(LogTemp, Error, TEXT("CINet reserve timeout step=%d pawn=%s"), Step, *GetNameSafe(Subject));
+            FPlatformMisc::RequestExitWithStatus(false, 1);
+        }
+        return;
+    }
     const auto Items = Storage->GetInventory();
     int64 Primary = -1, Split = -1;
     for (const auto& Entry : Items)
@@ -153,13 +170,101 @@ void ACIQuantityNetProbe::Confirm_Implementation(int32 Stage)
             Next->Start(true);
             Destroy();
         }
-        else
+        else if (!StartReserve())
         {
-            UE_LOG(LogTemp, Display, TEXT("CINet passed"));
-            GetWorld()->GetAuthGameMode<ACIQuantityNetMode>()->bPassed = true;
-            FinishProbe();
+            UE_LOG(LogTemp, Error, TEXT("CINet could not equip shared reserve"));
+            FPlatformMisc::RequestExitWithStatus(false, 1);
         }
+        return;
+    case 4:
+    case 5:
+    case 6:
+    case 7:
+    case 8:
+        if (!AdvanceReserve())
+        {
+            UE_LOG(LogTemp, Error, TEXT("CINet reserve failed step=%d"), Step);
+            FPlatformMisc::RequestExitWithStatus(false, 1);
+        }
+        break;
+    case 9:
+        UE_LOG(LogTemp, Display, TEXT("CINet passed"));
+        GetWorld()->GetAuthGameMode<ACIQuantityNetMode>()->bPassed = true;
+        FinishProbe();
         return;
     }
     ForceNetUpdate();
+}
+
+bool ACIQuantityNetProbe::StartReserve()
+{
+    Subject = GetWorld()->SpawnActor<ACIReserveProbePawn>();
+    if (!Subject) return false;
+    CastChecked<APlayerController>(GetOwner())->Possess(Subject);
+    Subject->GetCharacterMovement()->DisableMovement();
+    auto* Equipment = FCIProbePair::Configure(Subject, 2000);
+    FCIProbePair Pair;
+    return Equipment && FCIProbePair::Equip(*Equipment) && Pair.Read(*Equipment) && Pair.Count == 2000;
+}
+
+bool ACIQuantityNetProbe::AdvanceReserve()
+{
+    auto* Equipment = CastChecked<UCIReserveProbeEquipment>(Subject->GetEquipmentComponent());
+    FCIProbePair Pair;
+    if (!Pair.Read(*Equipment)) return false;
+    switch (Step)
+    {
+    case 5:
+        Pair.A->RemoveAmmo(23);
+        break;
+    case 6:
+        Pair.B->RemoveAmmo(17);
+        break;
+    case 7:
+    {
+        TArray<uint8> Bytes;
+        if (!FCIProbePair::Save(*Equipment, Bytes)) return false;
+        Subject->Destroy();
+        Subject = GetWorld()->SpawnActor<ACIReserveProbePawn>();
+        if (!Subject) return false;
+        CastChecked<APlayerController>(GetOwner())->Possess(Subject);
+        Subject->GetCharacterMovement()->DisableMovement();
+        auto* Loaded = FCIProbePair::Configure(Subject, 1600);
+        if (!Loaded || !FCIProbePair::Load(*Loaded, Bytes)) return false;
+        break;
+    }
+    case 8:
+        Pair.B->RemoveAmmo();
+        break;
+    case 9:
+        Pair.B->Reload();
+        break;
+    }
+    Subject->ForceNetUpdate();
+    return true;
+}
+
+bool ACIQuantityNetProbe::ObserveReserve()
+{
+    if (!IsValid(Subject)) return false;
+    auto* Equipment = Cast<UCIReserveProbeEquipment>(Subject->GetEquipmentComponent());
+    FCIProbePair Pair;
+    if (!Equipment || !Pair.Read(*Equipment)) return false;
+    const int32 Counts[] = {2000, 1977, 1960, 1960, 1959, 1959};
+    const int32 FirstMag[] = {100, 77, 77, 100, 100, 100};
+    const int32 SecondMag[] = {100, 100, 83, 100, 99, 100};
+    const int32 Index = Step - 4;
+    if (Pair.Count != Counts[Index] || Pair.A->GetCurrentAmmoInMagazine() != FirstMag[Index]
+        || Pair.B->GetCurrentAmmoInMagazine() != SecondMag[Index]) return false;
+    if (Step == 4)
+    {
+        SharedId = Pair.Reserve;
+        PrimaryId = Pair.First;
+        SecondaryId = Pair.Second;
+    }
+    if (Pair.Reserve != SharedId || Pair.First != PrimaryId || Pair.Second != SecondaryId) return false;
+    UE_LOG(LogTemp, Display, TEXT("CINet shared step=%d count=%d magazines=%d,%d snapshots=%d,%d"),
+        Step, Pair.Count, Pair.A->GetCurrentAmmoInMagazine(), Pair.B->GetCurrentAmmoInMagazine(),
+        Pair.A->GetTotalAmmoCount(), Pair.B->GetTotalAmmoCount());
+    return true;
 }
