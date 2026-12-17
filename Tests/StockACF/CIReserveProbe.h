@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Actors/ACFCharacter.h"
-#include "Components/ACFEquipmentComponent.h"
+#include "CIReserveEquipmentComponent.h"
 #include "Components/ACFShootingComponent.h"
 #include "Items/ACFProjectile.h"
 #include "Items/ACFRangedWeapon.h"
@@ -18,22 +18,19 @@ public:
 };
 
 UCLASS()
-class UCIReserveProbeEquipment : public UACFEquipmentComponent
+class UCISecondReserve : public UCIReserveProbeItem
+{
+    GENERATED_BODY()
+};
+
+UCLASS()
+class UCIReserveProbeEquipment : public UCIReserveEquipmentComponent
 {
     GENERATED_BODY()
 public:
-    // The fixture supplies the result of the Gear stat rule, never a local formula.
-    TDelegate<int32(TSubclassOf<UACFItem>)> CapacityFor;
-    int32 ReserveSpace() const;
-    int32 AddToReserve(FGuid Target, int32 Requested);
-    virtual void CollapseItemsOfClass_Implementation(TSubclassOf<UACFItem> Type) override;
-    virtual void CollapseInventory_Implementation() override;
-    void MeasureStockCollapse() { Super::CollapseItemsOfClass_Implementation(UCIReserveProbeItem::StaticClass()); }
+    UCIReserveProbeEquipment();
+    void MeasureStockCollapse() { UACFInventoryComponent::CollapseItemsOfClass_Implementation(UCIReserveProbeItem::StaticClass()); }
     void RestoreEquipment() { OnComponentLoaded(); }
-
-protected:
-    virtual int32 Internal_AddItem(const FBaseItem& Request, bool bEquip, float DropChance,
-        FGameplayTag EquipSlot) override;
 };
 
 UCLASS()

@@ -42,79 +42,10 @@ void UCIReserveProbeConsumer::ConfigureDefaults()
     AmmoMagazine = 100;
 }
 
-void UCIReserveProbeEquipment::CollapseItemsOfClass_Implementation(TSubclassOf<UACFItem> Type)
+UCIReserveProbeEquipment::UCIReserveProbeEquipment()
 {
-    if (Type != UCIReserveProbeItem::StaticClass())
-        Super::CollapseItemsOfClass_Implementation(Type);
-}
-
-void UCIReserveProbeEquipment::CollapseInventory_Implementation()
-{
-    TArray<FInventoryItem> Entries;
-    GetAllItemsOfClassInInventory(UCIReserveProbeItem::StaticClass(), Entries);
-    // A single entry is already a no-op in ACF. Reject a corrupt inventory
-    // before stock redistribution can discard units from duplicate entries.
-    if (Entries.Num() <= 1) Super::CollapseInventory_Implementation();
-}
-
-int32 UCIReserveProbeEquipment::ReserveSpace() const
-{
-    if (!CapacityFor.IsBound()) return 0;
-    const auto Type = UCIReserveProbeItem::StaticClass();
-    TArray<FInventoryItem> Entries;
-    GetAllItemsOfClassInInventory(Type, Entries);
-    if (Entries.Num() > 1 || (Entries.IsEmpty() && GetAvailableSlots() <= 0)) return 0;
-    const int32 Count = Entries.IsEmpty() ? 0 : Entries[0].Count;
-    const int32 Limit = CapacityFor.Execute(Type);
-    return Count >= 0 && Limit > Count ? Limit - Count : 0;
-}
-
-int32 UCIReserveProbeEquipment::AddToReserve(FGuid Target, int32 Requested)
-{
-    FInventoryItem Entry;
-    if (!Target.IsValid() || !GetItemByGuid(Target, Entry)
-        || Entry.ItemClass != UCIReserveProbeItem::StaticClass()) return 0;
-    return Internal_AddItem(FBaseItem(Entry.ItemClass, Requested), false, Entry.DropChancePercentage, {});
-}
-
-int32 UCIReserveProbeEquipment::Internal_AddItem(const FBaseItem& Request, bool bEquip,
-    float DropChance, FGameplayTag EquipSlot)
-{
-    if (Request.ItemClass != UCIReserveProbeItem::StaticClass())
-    {
-        return Super::Internal_AddItem(Request, bEquip, DropChance, EquipSlot);
-    }
-    if (!GetOwner() || !GetOwner()->HasAuthority() || Request.Count <= 0 || !CapacityFor.IsBound())
-    {
-        return 0;
-    }
-
-    TArray<FInventoryItem> Entries;
-    GetAllItemsOfClassInInventory(Request.ItemClass, Entries);
-    const int32 Accepted = FMath::Min(Request.Count, ReserveSpace());
-    if (Accepted <= 0) return 0;
-
-    // ACF creates the live item, owns the GUID and equips it. Only this weightless
-    // test type uses a Gear limit for further additions to the same native entry.
-    int32 Created = 0;
-    if (Entries.IsEmpty())
-    {
-        FBaseItem First(Request);
-        First.Count = FMath::Min(Accepted, int32(MAX_uint8));
-        Created = Super::Internal_AddItem(First, bEquip, DropChance, EquipSlot);
-        if (Created <= 0 || Created == Accepted) return Created;
-        GetAllItemsOfClassInInventory(Request.ItemClass, Entries);
-        if (Entries.Num() != 1 || Entries[0].Count != Created) return Created;
-    }
-
-    auto& Entry = Entries[0];
-    const int32 Added = Accepted - Created;
-    Entry.Count += Added;
-    GetInventoryList().ChangeEntry(Entry);
-    HandleItemAdded(Entry, Added, bEquip && !Entry.bIsEquipped, EquipSlot);
-    OnInventoryChanged.Broadcast();
-    OnItemAdded.Broadcast(FBaseItem(Request.ItemClass, Added));
-    return Accepted;
+    ReserveTypes.Add(UCIReserveProbeItem::StaticClass());
+    ReserveTypes.Add(UCISecondReserve::StaticClass());
 }
 
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_CIPrimary, "ItemSlot.Test.Primary");
@@ -264,8 +195,8 @@ bool CIProbeReserve(UWorld& World)
     const int32 Exact = Inventory->AddCountToEntry(Id, 1);
     UE_LOG(LogTemp, Display, TEXT("CIReserve 1599/1600 capacity query=%d exact add=%d"), Reported, Exact);
     CI_RESERVE_CHECK(Exact == 0 && Check(1599, 100));
-    CI_RESERVE_CHECK(Inventory->ReserveSpace() == 1 && Inventory->AddToReserve(FGuid::NewGuid(), 1) == 0);
-    CI_RESERVE_CHECK(Inventory->AddToReserve(Id, 10) == 1 && Inventory->ReserveSpace() == 0);
+    CI_RESERVE_CHECK(Inventory->ReserveSpace(Type) == 1 && Inventory->AddToReserve(FGuid::NewGuid(), 1) == 0);
+    CI_RESERVE_CHECK(Inventory->AddToReserve(Id, 10) == 1 && Inventory->ReserveSpace(Type) == 0);
     Consumer->RemoveAmmo();
     Consumer->Reload();
     CI_RESERVE_CHECK(Check(1599, 100));
@@ -274,11 +205,14 @@ bool CIProbeReserve(UWorld& World)
     Bag->DispatchBeginPlay();
     auto* Source = Bag->FindComponentByClass<UACFStorageComponent>();
     CI_RESERVE_CHECK(Source);
-    CI_RESERVE_CHECK(Inventory->ReserveSpace() == 1 && !Source->CanPawnGatherItems(Pawn, FBaseItem(Type, 1)));
+    CI_RESERVE_CHECK(Inventory->ReserveSpace(Type) == 1 && !Source->CanPawnGatherItems(Pawn, FBaseItem(Type, 1)));
     Bag->AddItem(FBaseItem(Type, 101));
-    Inventory->MoveItemsFromInventory(Bag->GetItems(), Source);
+    const auto Stale = Bag->GetItems();
+    Inventory->MoveItemsFromInventory(Stale, Source);
     CI_RESERVE_CHECK(Check(1600, 100) && Source->GetTotalCountOfItemsByClass(Type) == 100);
     ApplyGear(Boosted);
+    Inventory->MoveItemsFromInventory(Stale, Source);
+    CI_RESERVE_CHECK(Check(1600, 100) && Source->GetTotalCountOfItemsByClass(Type) == 100);
     Inventory->MoveItemsFromInventory(Bag->GetItems(), Source);
     CI_RESERVE_CHECK(Check(1700, 100) && (!IsValid(Bag) || Bag->GetItems().IsEmpty()));
     Inventory->AddItemToInventoryByClass(Type, MAX_int32, false);
@@ -323,7 +257,7 @@ bool CIProbeReserve(UWorld& World)
     auto* Loaded = FCIProbePair::Configure(Restored, Base);
     CI_RESERVE_CHECK(Loaded && FCIProbePair::Load(*Loaded, Bytes));
     FCIProbePair After;
-    CI_RESERVE_CHECK(After.Read(*Loaded) && After.Count == 1960 && Loaded->ReserveSpace() == 0);
+    CI_RESERVE_CHECK(After.Read(*Loaded) && After.Count == 1960 && Loaded->ReserveSpace(Type) == 0);
     CI_RESERVE_CHECK(After.First == Pair.First && After.Second == Pair.Second && After.Reserve == Pair.Reserve);
     UE_LOG(LogTemp, Display, TEXT("CIReserve restored three GUIDs count=%d magazines=%d,%d"),
         After.Count, After.A->GetCurrentAmmoInMagazine(), After.B->GetCurrentAmmoInMagazine());
@@ -337,22 +271,49 @@ bool CIProbeReserve(UWorld& World)
     auto* Scratch = Spawn(30000);
     auto* Admission = FCIProbePair::Configure(Scratch, Boosted);
     CI_RESERVE_CHECK(Admission);
+    const auto Other = UCISecondReserve::StaticClass();
+    Admission->CapacityFor.Unbind();
+    CI_RESERVE_CHECK(Admission->AdmitItem(FInventoryItem(FBaseItem(Type, 1)), false, true) == 0);
+    Admission->CapacityFor.BindLambda([Type, Boosted](TSubclassOf<UACFItem> Item) {
+        return Item == Type ? Boosted : 37;
+    });
+    CI_RESERVE_CHECK(Admission->AdmitItem(FInventoryItem(FBaseItem(Other, 50)), false, true) == 37);
+    CI_RESERVE_CHECK(Admission->ReserveSpace(Other) == 0 && Admission->ReserveSpace(Type) == Boosted);
+    CI_RESERVE_CHECK(Admission->AdmitItem(FInventoryItem(FBaseItem(Type, 1)), false, false) == 0);
     Admission->AddItemToInventoryByClass(Type, Boosted - 1, false);
-    CI_RESERVE_CHECK(Admission->ReserveSpace() == 1);
+    CI_RESERVE_CHECK(Admission->ReserveSpace(Type) == 1);
     CI_RESERVE_CHECK(Admission->AddInventoryItemWithOptions(FInventoryItem(FBaseItem(Type, 7)), false, true) == 1);
-    CI_RESERVE_CHECK(Admission->ReserveSpace() == 0 && Admission->GetInventory().Num() == 1);
-    const int32 Bypass = Admission->AddInventoryItemWithOptions(FInventoryItem(FBaseItem(Type, 1)), false, false);
+    CI_RESERVE_CHECK(Admission->ReserveSpace(Type) == 0 && Admission->GetInventory().Num() == 2);
+    const FInventoryItem Forced(FBaseItem(Type, 1));
+    CI_RESERVE_CHECK(Admission->AdmitItem(Forced, false, false) == 0);
+    CI_RESERVE_CHECK(Admission->AdmitItem(Forced, false, true) == 0);
+    Admission->CollapseInventory();
+    CI_RESERVE_CHECK(Admission->HasValidReserves() && Admission->GetTotalCountOfItemsByClass(Type) == Boosted);
+    CI_RESERVE_CHECK(Admission->GetTotalCountOfItemsByClass(Other) == 37);
+    FInventoryItem Small;
+    CI_RESERVE_CHECK(Admission->FindFirstItemOfClassInInventory(Other, Small));
+    CI_RESERVE_CHECK(Admission->AddToReserve(Small.GetItemGuid(), 1) == 0);
+    UACFInventoryComponent* Raw = Admission;
+    Raw->RemoveItem(Small, -1);
+    Raw->AddItemToInventory(FBaseItem(Other, 1), false);
+    Raw->AddInventoryItem(FInventoryItem(FBaseItem(Other, 1)));
+    CI_RESERVE_CHECK(Admission->GetTotalCountOfItemsByClass(Other) == 37 && Admission->HasValidReserves());
+    CI_RESERVE_CHECK(Raw->AddCountToEntry(Small.GetItemGuid(), 1) == 1);
+    CI_RESERVE_CHECK(Admission->GetTotalCountOfItemsByClass(Other) == 38);
+    UE_LOG(LogTemp, Display, TEXT("CIReserve guarded=37 raw exact GUID=38 stale transfer refused"));
+    const int32 Bypass = Raw->AddInventoryItemWithOptions(FInventoryItem(FBaseItem(Type, 1)), false, false);
     const int32 Before = Admission->GetTotalCountOfItemsByClass(Type);
     const int32 Slots = Admission->GetInventory().Num();
     Admission->CollapseItemsOfClass(Type);
     CI_RESERVE_CHECK(Admission->GetTotalCountOfItemsByClass(Type) == Before);
     Admission->CollapseInventory();
-    CI_RESERVE_CHECK(Admission->GetTotalCountOfItemsByClass(Type) == Before && Admission->ReserveSpace() == 0);
+    CI_RESERVE_CHECK(Admission->GetTotalCountOfItemsByClass(Type) == Before && Admission->ReserveSpace(Type) == 0);
+    CI_RESERVE_CHECK(!Admission->HasValidReserves());
     Admission->MeasureStockCollapse();
     const int32 Collapsed = Admission->GetTotalCountOfItemsByClass(Type);
     UE_LOG(LogTemp, Display, TEXT("CIReserve no-merge accepted=%d slots=%d total=%d collapsed=%d"),
         Bypass, Slots, Before, Collapsed);
-    CI_RESERVE_CHECK(Bypass == 1 && Slots == 2 && Before == Boosted + 1 && Collapsed == 510);
+    CI_RESERVE_CHECK(Bypass == 1 && Slots == 3 && Before == Boosted + 1 && Collapsed == 510);
     Scratch->Destroy();
     return true;
 }

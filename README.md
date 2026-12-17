@@ -160,11 +160,21 @@ ACF reparents live fragments to the owning actor but creates client-side item in
 
 This is a qualification plugin. Before game deployment, prove cross-owner transfers and reconnect, reconcile saved identities and amounts, validate old saves and exercise the game UI, pickup, capacity and concurrent transaction paths. A successful local archive round trip alone cannot establish network or service persistence.
 
-### Single-entry reserve experiment
+### Inventory capacity contract for stock ACF
 
-The stock host uses an Inventory-owned UACFEquipmentComponent subclass in the ACF character's Equipment Component slot. Only the isolated weightless reserve class opts in. Gear supplies confirmed capacities through the test delegate. Ordinary items keep their parent implementation. The virtual Internal_AddItem override creates an entry through Super, then applies the remaining accepted amount through the protected inventory list's ChangeEntry and ACF notification hooks. No second reserve, fragment, custom reload or custom consumption logic is involved.
+The optional UCIReserveEquipmentComponent belongs in the ACF character's existing Equipment Component slot. Only the isolated qualification character currently selects it. Configure ReserveTypes on the component defaults with one exact ACF class per fungible reserve. Each must be weightless, stackable (descriptor greater than one), and independent of per-instance state. Bind CapacityFor to a synchronous, read-only Gear lookup for the owner and type. Unbound or nonpositive results allow no additions. Existing surplus survives a limit reduction. Inventory has no Gear formula.
 
-**Test scope only.** ACF exposes the override and list methods, but its descriptor remains byte-sized. Growing the entry past that descriptor can expose an intermediate 255-unit notification at creation. NumberOfItemCanTake can return a negative number and AddCountToEntry can reject valid headroom. A forced non-merging insertion accepted 2,001 across two entries. On this disposable inventory the stock collapse then retained only 510. Inventory's two test RPC overrides prevented that loss but cannot intercept the initial non-virtual insertion. Storage, crafting and equipment swap also use stock capacity queries. Do not deploy this experiment as a general stack policy. Production needs a consistent capacity contract across all entry points.
+| Inventory operation | Contract |
+| --- | --- |
+| ReserveSpace | Recompute headroom, including a free slot for the first entry. An existing entry needs no spare slot. |
+| AdmitItem | Authority grant. Reject forced new entries for reserves. Merge through ACF and return the quantity accepted. Use this result for settlement. |
+| AddToReserve | Validate the existing GUID and route through the same capacity check. |
+| MoveItemsFromInventory | For reserve transfers validate the requested identity and quantity against current source storage. ACF debits the accepted count. |
+| HasValidReserves | Check structural integrity after load and before exposing an inventory. Duplicate types, invalid GUIDs or nonpositive balances block admission and bulk collapse. Investigate the source before reconciliation. |
+
+The virtual Internal_AddItem uses Super to create the native entry and ACF's protected ChangeEntry and notification hooks to extend it. Creation may expose an intermediate notification at the byte limit. Both collapse RPC overrides protect opted-in entries. Ordinary grants retain stock behaviour.
+
+**Deployment remains blocked.** The stock non-virtual AddInventoryItemWithOptions with merging disabled and AddCountToEntry write before the HandleItemAdded hook. Direct calls through UACFInventoryComponent accepted a second entry at 2,000 and raised a separate 37-unit limit to 38. Removing the extra units afterward would lose accepted value. ACF's NumberOfItemCanTake also informs storage, crafting and swaps independently. Never offer forced insertion, generic split, direct exact-count changes or stock swap for reserves. Require pre-mutation hooks on those paths for a guarantee across unrestricted stock calls. The tests deliberately reproduce these failures on disposable inventories.
 
 The test consumes a known pair of capacity results from the Gear fixture. Run the composition probe with -CIBaseCapacity=1600 -CIGearCapacity=2000 to replay that case. No Gear stat formula is implemented here. The test changes the supplied result at runtime and keeps existing surplus while refusing new additions. See ThatGame's stock ACF composition record for the GT calculation and measured results.
 
