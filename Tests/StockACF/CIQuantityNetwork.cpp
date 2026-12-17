@@ -132,6 +132,24 @@ static bool CheckTrade(ACIReserveProbePawn& Pawn, UCIReserveProbeEquipment& Inve
     Forged.CraftingCost = 0;
     Station->CraftItem(Forged, &Pawn);
     CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
+    // Full inventory: an existing reserve and a material stack that survives
+    // the recipe. Characterize the stock gate independently of insertion.
+    Inventory.SetMaxInventorySlots(2);
+    CI_TRADE_CHECK(Inventory.GetAvailableSlots() == 0 && Inventory.ReserveSpace(Type) == 4);
+    const int32 StockSpace = Inventory.NumberOfItemCanTake(Type);
+    CI_TRADE_CHECK(Inventory.HasEnoughItemsOfType(Recipe.RequiredItems)
+        && Station->GetPawnCurrency(&Pawn) >= Recipe.CraftingCost * Station->GetVendorPriceMultiplierOnSell());
+    CI_TRADE_CHECK(StockSpace == -1741 && !Station->CanPawnCraftItem(Recipe, &Pawn));
+    Station->CraftItem(Recipe, &Pawn);
+    CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
+    // Separate control, not a replacement craft. Use the existing ACF grant
+    // path then restore the fixture before testing the next slot count.
+    CI_TRADE_CHECK(Inventory.GrantReserve(Type, 4) == 4 && Inventory.GetAvailableSlots() == 0);
+    CI_TRADE_CHECK(Check(2000, 8, 94, 12, 106));
+    CI_TRADE_CHECK(Inventory.SpendReserve(Stock.GetItemGuid(), 2000, 4));
+    CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
+    UE_LOG(LogTemp, Display, TEXT("CITrade zero slots Gear=4 stock=%d craft refused without debit, grant retained GUID"), StockSpace);
+    Inventory.SetMaxInventorySlots(3);
     // ACF's own descriptor preflight can reject a valid Gear limit.
     Station->CraftItem(Recipe, &Pawn);
     CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
