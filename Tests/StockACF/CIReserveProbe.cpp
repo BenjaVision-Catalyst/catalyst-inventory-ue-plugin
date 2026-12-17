@@ -23,6 +23,7 @@ UCIReserveProbeItem::UCIReserveProbeItem()
 {
     auto Info = GetItemInfo();
     Info.ItemWeight = 0.f;
+    Info.CurrencyValue = 5.f;
     Info.MaxInventoryStack = MAX_uint8;
     Info.ItemSlots.Add(TAG_CIReserveSlot);
     SetItemDescriptor(Info);

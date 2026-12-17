@@ -2,15 +2,44 @@
 
 #include "CoreMinimal.h"
 #include "Game/ACFGameMode.h"
+#include "GameFramework/PlayerController.h"
+#include "Items/ACFItem.h"
 #include "CIQuantityNetwork.generated.h"
 
 class UACFStorageComponent;
+
+UCLASS()
+class UCITradeMaterial : public UACFItem
+{
+    GENERATED_BODY()
+public:
+    UCITradeMaterial();
+};
+
+UCLASS()
+class ACITradeShop : public AActor
+{
+    GENERATED_BODY()
+public:
+    ACITradeShop();
+    UPROPERTY()
+    TObjectPtr<class UCITradeStation> Station;
+};
+
+UCLASS()
+class ACITradeController : public APlayerController
+{
+    GENERATED_BODY()
+public:
+    ACITradeController();
+};
 
 UCLASS()
 class ACIQuantityNetMode : public AACFGameMode
 {
     GENERATED_BODY()
 public:
+    ACIQuantityNetMode();
     virtual void PostLogin(APlayerController* NewPlayer) override;
     virtual void Logout(AController* Exiting) override;
     bool bPassed = false;
@@ -45,6 +74,12 @@ private:
     UPROPERTY(Replicated)
     TObjectPtr<class ACIReserveProbePawn> Subject;
 
+    UPROPERTY(Replicated)
+    TObjectPtr<ACITradeShop> Shop;
+
+    bool StartTrade();
+    bool ObserveTrade();
+    int32 TradeStage = 0;
     bool StartReserve();
     bool AdvanceReserve();
     bool ObserveReserve();

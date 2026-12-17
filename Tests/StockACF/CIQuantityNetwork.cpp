@@ -1,5 +1,6 @@
 #include "CIQuantityNetwork.h"
 #include "CIQuantityProbe.h"
+#include "CIItemsManagerComponent.h"
 #include "CIReserveProbe.h"
 #include "CILargeQuantityFragment.h"
 #include "Components/ACFStorageComponent.h"
@@ -23,6 +24,149 @@ namespace
         return Value ? Value->GetQuantity() : -1;
     }
 }
+
+ACITradeShop::ACITradeShop()
+{
+    bReplicates = true;
+    bAlwaysRelevant = true;
+    Station = CreateDefaultSubobject<UCITradeStation>(TEXT("Station"));
+}
+
+ACITradeController::ACITradeController()
+{
+    CreateDefaultSubobject<UCIItemsManagerComponent>(TEXT("Items Manager"));
+}
+
+ACIQuantityNetMode::ACIQuantityNetMode()
+{
+    PlayerControllerClass = ACITradeController::StaticClass();
+}
+
+UCITradeMaterial::UCITradeMaterial()
+{
+    auto Info = GetItemInfo();
+    Info.ItemWeight = 0.f;
+    Info.MaxInventoryStack = 100;
+    Info.bUpgradable = true;
+    Info.NextLevelClass = UCIReserveProbeItem::StaticClass();
+    Info.UpgradeCurrencyCost = 3.f;
+    SetItemDescriptor(Info);
+}
+
+#define CI_TRADE_CHECK(Condition) do { if (!(Condition)) { UE_LOG(LogTemp, Error, TEXT("CITrade failed line %d"), __LINE__); return false; } } while (false)
+static bool CheckTrade(ACIReserveProbePawn& Pawn, UCIReserveProbeEquipment& Inventory)
+{
+    auto* Manager = Pawn.GetController()->FindComponentByClass<UCIItemsManagerComponent>();
+    auto* Shop = Pawn.GetWorld()->SpawnActor<AActor>();
+    CI_TRADE_CHECK(Manager && Shop);
+    auto* Station = NewObject<UCITradeStation>(Shop);
+    Station->RegisterComponent();
+    CI_TRADE_CHECK(Station->GetVendorCurrencyComp() == Station);
+    const auto Type = UCIReserveProbeItem::StaticClass();
+    const auto Material = UCITradeMaterial::StaticClass();
+    Inventory.SetCurrency(100);
+    Station->SetCurrency(100);
+    Station->AddItemToInventoryByClass(Type, 10, false);
+    Inventory.AddItemToInventoryByClass(Material, 8, false);
+    CI_TRADE_CHECK(Inventory.GrantReserve(Type, 1998) == 1998);
+    FInventoryItem Offer, Stock, Input;
+    CI_TRADE_CHECK(Station->FindFirstItemOfClassInInventory(Type, Offer)
+        && Inventory.FindFirstItemOfClassInInventory(Type, Stock)
+        && Inventory.FindFirstItemOfClassInInventory(Material, Input));
+    auto Check = [&](int32 Units, int32 Materials, int32 PlayerMoney, int32 VendorUnits, int32 VendorMoney)
+    {
+        FInventoryItem Current;
+        const bool Ok = Inventory.HasValidReserves() && Inventory.GetItemByGuid(Stock.GetItemGuid(), Current)
+            && Current.Count == Units && Inventory.GetTotalCountOfItemsByClass(Material) == Materials
+            && Inventory.GetCurrentCurrencyAmount() == PlayerMoney
+            && Station->GetTotalCountOfItemsByClass(Type) == VendorUnits
+            && Station->GetCurrentCurrencyAmount() == VendorMoney;
+        if (!Ok) UE_LOG(LogTemp, Error, TEXT("CITrade balances %d %d %.2f %d %.2f"),
+            Inventory.GetTotalCountOfItemsByClass(Type), Inventory.GetTotalCountOfItemsByClass(Material),
+            Inventory.GetCurrentCurrencyAmount(), Station->GetTotalCountOfItemsByClass(Type),
+            Station->GetCurrentCurrencyAmount());
+        return Ok;
+    };
+    Offer.Count = 2;
+    Station->BuyItems(Offer, &Pawn);
+    CI_TRADE_CHECK(Check(1998, 8, 100, 10, 100));
+    Manager->SetActiveStation(Station);
+    Inventory.SetCurrency(9);
+    Station->BuyItems(Offer, &Pawn);
+    CI_TRADE_CHECK(Check(1998, 8, 9, 10, 100));
+    Inventory.SetCurrency(100);
+    auto Stale = Offer;
+    Stale.ResetGuid();
+    Station->BuyItems(Stale, &Pawn);
+    CI_TRADE_CHECK(Check(1998, 8, 100, 10, 100));
+    Offer.Count = 3;
+    Station->BuyItems(Offer, &Pawn);
+    CI_TRADE_CHECK(Check(1998, 8, 100, 10, 100));
+    Offer.Count = 2;
+    Station->BuyItems(Offer, &Pawn);
+    CI_TRADE_CHECK(Check(2000, 8, 90, 8, 110));
+    Station->SetCurrency(3);
+    Station->SellItemsToVendor(Stock, &Pawn, 4);
+    CI_TRADE_CHECK(Check(2000, 8, 90, 8, 3));
+    Station->SetCurrency(110);
+    Station->SetMaxInventorySlots(1);
+    Station->AddItemToInventoryByClass(Type, 247, false);
+    Station->SellItemsToVendor(Stock, &Pawn, 4);
+    CI_TRADE_CHECK(Check(2000, 8, 90, 255, 110));
+    Station->RemoveItem(Offer, 247);
+    Station->SetMaxInventoryWeight(0);
+    Station->SellItemsToVendor(Stock, &Pawn, 4);
+    CI_TRADE_CHECK(Check(2000, 8, 90, 8, 110));
+    Station->SetMaxInventoryWeight(180);
+    Station->SellItemsToVendor(Stock, &Pawn, 4);
+    CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
+
+    FACFCraftingRecipe Recipe;
+    Recipe.OutputItem = FBaseItem(Type, 4);
+    Recipe.RequiredItems = {FBaseItem(Material, 3)};
+    Recipe.CraftingCost = 7;
+    auto* Asset = NewObject<UACFCraftRecipeDataAsset>(Shop);
+    Asset->SetCraftingRecipe(Recipe);
+    Station->AddRecipe(Asset);
+    auto Forged = Recipe;
+    Forged.CraftingCost = 0;
+    Station->CraftItem(Forged, &Pawn);
+    CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
+    // ACF's own descriptor preflight can reject a valid Gear limit.
+    Station->CraftItem(Recipe, &Pawn);
+    CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
+    Inventory.SetMaxInventorySlots(12);
+    auto Repeated = Recipe;
+    Repeated.RequiredItems.Add(FBaseItem(Material, 6));
+    auto* Other = NewObject<UACFCraftRecipeDataAsset>(Shop);
+    Other->SetCraftingRecipe(Repeated);
+    Station->AddRecipe(Other);
+    Station->CraftItem(Repeated, &Pawn);
+    CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
+    Inventory.SetCurrency(6);
+    Station->CraftItem(Recipe, &Pawn);
+    CI_TRADE_CHECK(Check(1996, 8, 6, 12, 106));
+    Inventory.SetCurrency(94);
+    Inventory.CapacityFor.BindLambda([](TSubclassOf<UACFItem>) { return 1600; });
+    Station->CraftItem(Recipe, &Pawn);
+    Station->BuyItems(Offer, &Pawn);
+    Station->UpgradeItem(Input, &Pawn);
+    CI_TRADE_CHECK(Check(1996, 8, 94, 12, 106));
+    Inventory.CapacityFor.BindLambda([](TSubclassOf<UACFItem>) { return 2000; });
+    Station->CraftItem(Recipe, &Pawn);
+    CI_TRADE_CHECK(Check(2000, 5, 87, 12, 106));
+    Station->CraftItem(Recipe, &Pawn);
+    Station->UpgradeItem(Input, &Pawn);
+    CI_TRADE_CHECK(Check(2000, 5, 87, 12, 106));
+    Station->SellItemsToVendor(Stock, &Pawn, 1);
+    Station->UpgradeItem(Input, &Pawn);
+    CI_TRADE_CHECK(Check(2000, 4, 85, 13, 105));
+    Manager->SetActiveStation(nullptr);
+    Shop->Destroy();
+    UE_LOG(LogTemp, Display, TEXT("CITrade passed buy sell craft upgrade and rejection balances"));
+    return true;
+}
+#undef CI_TRADE_CHECK
 
 void ACIQuantityNetMode::PostLogin(APlayerController* NewPlayer)
 {
@@ -58,6 +202,7 @@ void ACIQuantityNetProbe::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(ACIQuantityNetProbe, Subject);
+    DOREPLIFETIME(ACIQuantityNetProbe, Shop);
     DOREPLIFETIME(ACIQuantityNetProbe, Original);
     DOREPLIFETIME(ACIQuantityNetProbe, bRestored);
 }
@@ -110,7 +255,7 @@ void ACIQuantityNetProbe::Tick(float DeltaSeconds)
     if (!Started) Started = Now;
     if (Step >= 4)
     {
-        if (Step <= 9 && ObserveReserve())
+        if ((Step <= 9 && ObserveReserve()) || (Step == 10 && ObserveTrade()))
         {
             Confirm(Step++);
             Started = Now;
@@ -188,6 +333,9 @@ void ACIQuantityNetProbe::Confirm_Implementation(int32 Stage)
         }
         break;
     case 9:
+        if (!StartTrade()) FPlatformMisc::RequestExitWithStatus(false, 1);
+        break;
+    case 10:
         UE_LOG(LogTemp, Display, TEXT("CINet passed"));
         GetWorld()->GetAuthGameMode<ACIQuantityNetMode>()->bPassed = true;
         FinishProbe();
@@ -203,6 +351,13 @@ bool ACIQuantityNetProbe::StartReserve()
     CastChecked<APlayerController>(GetOwner())->Possess(Subject);
     Subject->GetCharacterMovement()->DisableMovement();
     auto* Equipment = FCIProbePair::Configure(Subject, 2000);
+    if (!Equipment || !CheckTrade(*Subject, *Equipment)) return false;
+    Subject->Destroy();
+    Subject = GetWorld()->SpawnActor<ACIReserveProbePawn>();
+    if (!Subject) return false;
+    CastChecked<APlayerController>(GetOwner())->Possess(Subject);
+    Subject->GetCharacterMovement()->DisableMovement();
+    Equipment = FCIProbePair::Configure(Subject, 2000);
     FCIProbePair Pair;
     return Equipment && FCIProbePair::Equip(*Equipment) && Pair.Read(*Equipment) && Pair.Count == 2000;
 }
@@ -267,4 +422,67 @@ bool ACIQuantityNetProbe::ObserveReserve()
         Step, Pair.Count, Pair.A->GetCurrentAmmoInMagazine(), Pair.B->GetCurrentAmmoInMagazine(),
         Pair.A->GetTotalAmmoCount(), Pair.B->GetTotalAmmoCount());
     return true;
+}
+
+
+bool ACIQuantityNetProbe::StartTrade()
+{
+    auto* Inventory = CastChecked<UCIReserveProbeEquipment>(Subject->GetEquipmentComponent());
+    Inventory->CapacityFor.BindLambda([](TSubclassOf<UACFItem>) { return 2000; });
+    Inventory->SetMaxInventorySlots(12);
+    Inventory->SetCurrency(300);
+    Inventory->AddItemToInventoryByClass(UCITradeMaterial::StaticClass(), 6, false);
+    Shop = GetWorld()->SpawnActor<ACITradeShop>();
+    if (!Shop) return false;
+    Shop->Station->SetCurrency(100);
+    Shop->Station->AddItemToInventoryByClass(UCIReserveProbeItem::StaticClass(), 50, false);
+    auto* Asset = LoadObject<UACFCraftRecipeDataAsset>(nullptr, TEXT("/Game/DA_CITradeRecipe.DA_CITradeRecipe"));
+    if (!Asset) return false;
+    Shop->Station->AddRecipe(Asset);
+    GetOwner()->FindComponentByClass<UCIItemsManagerComponent>()->SetActiveStation(Shop->Station);
+    return true;
+}
+
+bool ACIQuantityNetProbe::ObserveTrade()
+{
+    if (!IsValid(Shop) || !IsValid(Subject)) return false;
+    auto* Inventory = Subject->GetEquipmentComponent();
+    auto* Station = Shop->Station.Get();
+    const auto Type = UCIReserveProbeItem::StaticClass();
+    const auto Recipes = Station->GetCraftableRecipes();
+    if (Recipes.Num() != 1) return false;
+    FInventoryItem Offer, Live;
+    if (!Station->FindFirstItemOfClassInInventory(Type, Offer) || !Inventory->GetItemByGuid(SharedId, Live)) return false;
+    const int32 Units[] = {1959, 2000, 1996, 2000};
+    const int32 Materials[] = {6, 6, 6, 3};
+    const int32 Wallet[] = {300, 95, 99, 92};
+    const int32 VendorStock[] = {50, 9, 13, 13};
+    const int32 Till[] = {100, 305, 301, 301};
+    if (Live.Count != Units[TradeStage] || Offer.Count != VendorStock[TradeStage]
+        || Inventory->GetTotalCountOfItemsByClass(UCITradeMaterial::StaticClass()) != Materials[TradeStage]
+        || Inventory->GetCurrentCurrencyAmount() != Wallet[TradeStage]
+        || Station->GetCurrentCurrencyAmount() != Till[TradeStage]) return false;
+    UE_LOG(LogTemp, Display, TEXT("CITrade client stage=%d units=%d materials=%d wallet=%d stock=%d till=%d"),
+        TradeStage, Live.Count, Materials[TradeStage], Wallet[TradeStage], Offer.Count, Till[TradeStage]);
+    // Reliable calls on the same controller. A rejected request must leave the
+    // full balances available for the following valid one.
+    switch (TradeStage++)
+    {
+    case 0:
+        Offer.Count = 42;
+        Station->BuyItems(Offer, Subject);
+        Offer.Count = 41;
+        Station->BuyItems(Offer, Subject);
+        break;
+    case 1:
+        Station->CraftItem(Recipes[0], Subject);
+        Station->SellItemsToVendor(Live, Subject, 4);
+        break;
+    case 2:
+        Station->CraftItem(Recipes[0], Subject);
+        break;
+    case 3:
+        return true;
+    }
+    return false;
 }

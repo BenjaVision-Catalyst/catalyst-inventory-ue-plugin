@@ -6,7 +6,7 @@ public class CatalystInventoryACF : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] {
-            "Core", "CoreUObject", "Engine", "InventorySystem", "GameplayTags", "NetCore"
+            "Core", "CoreUObject", "Engine", "InventorySystem", "CraftingSystem", "GameplayTags", "NetCore"
         });
     }
 }
