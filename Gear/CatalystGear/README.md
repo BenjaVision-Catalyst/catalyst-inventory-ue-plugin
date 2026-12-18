@@ -37,6 +37,13 @@ Use `--serve` with the same saved profile and development identities to keep the
 Gateway available for manual editor play. Create the printed stop file to stop
 that development Runtime.
 
+Persistent serving requires the Connect transport and GT service with
+connection retirement support. The controller enables `connection_events`
+on the server. When an editor disconnects, Connect delivers its connection ID
+to Users after the connection's admitted requests finish. Users removes that
+session even if the editor never sent sign-out. Use matching native and GT
+revisions when starting the server.
+
 To resume an existing development Inventory with `--serve`, pass its snapshot
 using `--inventory-snapshot`. With that option the service loads the existing
 items and saved sets. FirstPlanet qualification uses a separate snapshot.

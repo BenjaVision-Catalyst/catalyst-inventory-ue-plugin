@@ -92,7 +92,10 @@ def main():
     connect.write(output / 'options.json', dict(
         role='server', bind=bind, server_name=server_name, capacity=16,
         certificate=str(server / 'certificate.der'), private_key=str(server / 'private-key.der'),
-        trusted_certificate=str(client_certificate)))
+        trusted_certificate=str(client_certificate),
+        # A persistent editor Gateway must retire Users sessions even when
+        # the editor closes without sending operation 102.
+        **({'connection_events': True} if args.serve else {})))
     duration = 240 if args.play_in_editor else 90
     stop_path = output / 'stop'
     deadline = '' if args.serve else f' or: [worker clock currentMillis - started >= {duration * 1000}]'
