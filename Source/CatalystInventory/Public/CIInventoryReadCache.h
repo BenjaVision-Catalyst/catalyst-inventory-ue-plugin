@@ -20,6 +20,7 @@ public:
     std::shared_ptr<const magritte::Graph> FindItemGraph(const FString& Collection, const FString& Item) const;
     void AddResources(magritte::Graph& Graph, const std::string& ResourcesId) const;
     void ReloadResources();
+    void RefreshLoadedCollections();
     void ApplyResourceEdit(const FString& Source, int32 Remaining, TConstArrayView<FCIInventoryStackTransfer> Changes, bool bNotify);
     FSimpleMulticastDelegate& OnResourcesChanged() { return ResourcesChanged; }
 
@@ -50,6 +51,8 @@ private:
     TArray<FString> DetailOrder;
     TSet<FString> LoadingDetails;
     TMap<FString, double> DetailRetryAfter;
+    TMap<FString, int32> ReloadTargets;
+    uint64 CollectionEpoch = 0;
     uint64 ResourceEpoch = 0;
     FSimpleMulticastDelegate ResourcesChanged;
 };

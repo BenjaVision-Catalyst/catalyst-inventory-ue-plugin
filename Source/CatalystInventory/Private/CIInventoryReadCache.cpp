@@ -69,8 +69,9 @@ bool FCIInventoryReadCache::Load(const FString& Collection, bool bMore)
     }
     State.bLoading = true;
     if (!Fetch(CIInventoryProfile::InventoryPageOperation, {Collection, State.Next},
-        [this, Collection, Epoch = ResourceEpoch](TOptional<FCFMagritteBinding> Page, std::shared_ptr<const magritte::Graph> Graph)
+        [this, Collection, Epoch = ResourceEpoch, Generation = CollectionEpoch](TOptional<FCFMagritteBinding> Page, std::shared_ptr<const magritte::Graph> Graph)
         {
+            if (Generation != CollectionEpoch) return;
             if (Collection == TEXT("resources") && Epoch != ResourceEpoch) return;
             auto& Result = Collections.FindChecked(Collection);
             Result.bLoading = false;
@@ -92,6 +93,9 @@ bool FCIInventoryReadCache::Load(const FString& Collection, bool bMore)
             Result.Pages.Add({MoveTemp(Rows), MoveTemp(Graph)});
             Result.bLoaded = true;
             Result.Next = ReadString(*Page, "nextCursor");
+            if (Result.Rows.Num() < ReloadTargets.FindRef(Collection) && !Result.Next.IsEmpty()
+                && Load(Collection, true)) return;
+            ReloadTargets.Remove(Collection);
             if (Collection == TEXT("resources"))
             {
                 ResourcesChanged.Broadcast();
@@ -184,6 +188,23 @@ std::shared_ptr<const magritte::Graph> FCIInventoryReadCache::FindItemGraph(cons
         }
     }
     return {};
+}
+
+void FCIInventoryReadCache::RefreshLoadedCollections()
+{
+    // Keep the page depth across transfers, including a second move while a reload is in flight.
+    ++CollectionEpoch;
+    for (const auto& Pair : Collections)
+    {
+        auto& Target = ReloadTargets.FindOrAdd(Pair.Key);
+        Target = FMath::Max(Target, Pair.Value.Rows.Num());
+    }
+    Collections.Reset();
+    Details.Reset();
+    DetailOrder.Reset();
+    TArray<FString> Keys;
+    ReloadTargets.GetKeys(Keys);
+    for (const auto& Key : Keys) Load(Key);
 }
 
 void FCIInventoryReadCache::ReloadResources()

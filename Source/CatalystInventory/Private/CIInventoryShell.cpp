@@ -396,6 +396,7 @@ public:
         SLATE_ATTRIBUTE(bool, ResourceAvailable)
         SLATE_ATTRIBUTE(bool, ResourceCanSplit)
         SLATE_ATTRIBUTE(bool, ResourceCanJoin)
+        SLATE_ATTRIBUTE(bool, ResourceCanEdit)
         SLATE_ATTRIBUTE(bool, ResourceCanTransfer)
         SLATE_ATTRIBUTE(bool, ResourceCanDrop)
         SLATE_ATTRIBUTE(FCFControllerHoldIndicator, ResourceDropIndicator)
@@ -428,6 +429,7 @@ public:
         ResourceAvailable = Args._ResourceAvailable;
         ResourceCanSplit = Args._ResourceCanSplit;
         ResourceCanJoin = Args._ResourceCanJoin;
+        ResourceCanEdit = Args._ResourceCanEdit;
         ResourceCanTransfer = Args._ResourceCanTransfer;
         ResourceCanDrop = Args._ResourceCanDrop;
         ResourceDropIndicator = Args._ResourceDropIndicator;
@@ -451,6 +453,7 @@ public:
     bool IsOverConfirm(const FVector2D& Position) const { return ConfirmBounds.ContainsPoint(Position); }
     bool IsOverClose(const FVector2D& Position) const { return CloseBounds.ContainsPoint(Position); }
     bool IsOverResourceDrop(const FVector2D& Position) const { return ResourceDropBounds.ContainsPoint(Position); }
+    bool IsOverTransfer(const FVector2D& Position) const { return TransferBounds.ContainsPoint(Position); }
     bool IsOverSourceToggle(const FVector2D& Position) const { return SourceToggleBounds.ContainsPoint(Position); }
     bool IsOverOptions(const FVector2D& Position) const { return OptionsBounds.ContainsPoint(Position); }
     bool IsOverHold(ESavedSetHold Action, const FVector2D& Position) const
@@ -466,6 +469,7 @@ public:
         OverwriteBounds = FSlateRect(0, 0, 0, 0);
         DeleteBounds = FSlateRect(0, 0, 0, 0);
         ResourceDropBounds = FSlateRect(0, 0, 0, 0);
+        TransferBounds = FSlateRect(0, 0, 0, 0);
         SourceToggleBounds = FSlateRect(0, 0, 0, 0);
         OptionsBounds = FSlateRect(0, 0, 0, 0);
         CloseBounds = FSlateRect(0, 0, 0, 0);
@@ -520,6 +524,20 @@ public:
             if (bCanClear) OptionsBounds = FSlateRect(Right + ActionPromptGap, 25.0, ResetRight, FooterHeight);
             return Layer + 2;
         }
+        if (!bResources && !SavedSetsOpen.Get() && !TransferLabel.Get().IsEmpty())
+        {
+            const double SourceRight = Right;
+            if (!ToggleLabel.Get().IsEmpty())
+            {
+                DrawPrompt(ToggleLabel.Get(), EKeys::Tab, EKeys::Gamepad_Special_Right);
+                SourceToggleBounds = FSlateRect(Right + ActionPromptGap, 0.0, SourceRight, 25.0);
+            }
+            const double TransferRight = Right;
+            DrawPrompt(TransferLabel.Get(), EKeys::T, EKeys::Gamepad_FaceButton_Top, ResourceCanTransfer.Get());
+            TransferBounds = FSlateRect(Right + ActionPromptGap, 0.0, TransferRight, 25.0);
+            Right = Geometry.GetLocalSize().X;
+            Y += 28.0;
+        }
         if (SlotPickerOpen.Get())
         {
             if (SlotChoiceAvailable.Get())
@@ -548,14 +566,15 @@ public:
                 DrawPrompt(ToggleLabel.Get(), EKeys::Tab, EKeys::Gamepad_Special_Right);
                 SourceToggleBounds = FSlateRect(Right + ActionPromptGap, 0.0, SourceRight, 25.0);
             }
-            else if (TransferLabel.Get().IsEmpty())
+            if (TransferLabel.Get().IsEmpty() || RadialsAvailable.Get())
             {
+                const double RadialRight = Right;
                 const bool bCanToggleRadials = RadialsAvailable.Get() && !bResourceSelected;
                 DrawPrompt(NSLOCTEXT("Inventory", "ResourceRadials", "Radials"), EKeys::F2,
                     EKeys::Gamepad_FaceButton_Left, bCanToggleRadials);
                 if (bCanToggleRadials)
                 {
-                    OptionsBounds = FSlateRect(Right + ActionPromptGap, 0.0, SourceRight, 25.0);
+                    OptionsBounds = FSlateRect(Right + ActionPromptGap, 0.0, RadialRight, 25.0);
                 }
             }
             Right = Geometry.GetLocalSize().X;
@@ -585,11 +604,11 @@ public:
                 EKeys::Delete, EKeys::Gamepad_RightThumbstick,
                 ResourceCanDrop.Get() || DropIndicator.bAnimating, true, DropIndicator);
             ResourceDropBounds = FSlateRect(Right + ActionPromptGap, 25.0, DropRight, FooterHeight);
-            if (!TransferLabel.Get().IsEmpty())
+            if (!TransferLabel.Get().IsEmpty() && (!bResourceSelected || !ResourceCanEdit.Get()))
             {
                 const double TransferRight = Right;
                 DrawPrompt(TransferLabel.Get(), EKeys::T, EKeys::Gamepad_FaceButton_Top, ResourceCanTransfer.Get());
-                OptionsBounds = FSlateRect(Right + ActionPromptGap, 25.0, TransferRight, FooterHeight);
+                TransferBounds = FSlateRect(Right + ActionPromptGap, 25.0, TransferRight, FooterHeight);
             }
             else if (bResourceSelected)
             {
@@ -647,6 +666,7 @@ private:
     TAttribute<bool> ResourceAvailable;
     TAttribute<bool> ResourceCanSplit;
     TAttribute<bool> ResourceCanJoin;
+    TAttribute<bool> ResourceCanEdit;
     TAttribute<bool> ResourceCanTransfer;
     TAttribute<bool> ResourceCanDrop;
     TAttribute<FCFControllerHoldIndicator> ResourceDropIndicator;
@@ -664,6 +684,7 @@ private:
     mutable FSlateRect ConfirmBounds{0, 0, 0, 0};
     mutable FSlateRect OverwriteBounds{0, 0, 0, 0};
     mutable FSlateRect DeleteBounds{0, 0, 0, 0};
+    mutable FSlateRect TransferBounds{0, 0, 0, 0};
     mutable FSlateRect SourceToggleBounds{0, 0, 0, 0};
     mutable FSlateRect OptionsBounds{0, 0, 0, 0};
     mutable FSlateRect CloseBounds{0, 0, 0, 0};
@@ -743,6 +764,7 @@ public:
                 .ResourceAvailable_Lambda([this] { return ResourceActions.Read && GetSelectedTile() && !ResourceDropRequest.IsValid(); })
                 .ResourceCanSplit_Lambda([this] { return CanCommitResource(false); })
                 .ResourceCanJoin_Lambda([this] { return CanCommitResource(true); })
+                .ResourceCanEdit_Lambda([this] { return !!ResourceActions.Commit; })
                 .ResourceCanTransfer_Lambda([this] { return GetResourceDropTarget(true).IsSet(); })
                 .ResourceCanDrop_Lambda([this] { return GetResourceDropTarget().IsSet(); })
                 .ResourceDropIndicator_Lambda([this] { return ResourceDropHold.GetIndicator(ResourceDropClock); })
@@ -1243,12 +1265,12 @@ public:
                 return FReply::Handled();
             }
         }
-        if (ResourceActions.ToggleSource && (Key == EKeys::Gamepad_Special_Right || Key == EKeys::Tab))
+        if (!bSavedSetsOpen && ResourceActions.ToggleSource && (Key == EKeys::Gamepad_Special_Right || Key == EKeys::Tab))
         {
             if (!Event.IsRepeat()) ToggleResourceSource();
             return FReply::Handled();
         }
-        if (ResourceActions.Transfer && (Key == EKeys::Gamepad_FaceButton_Top || Key == EKeys::T))
+        if (!bSavedSetsOpen && ResourceActions.Transfer && (!ResourcePreviewTile.IsValid() || !ResourceActions.Commit) && (Key == EKeys::Gamepad_FaceButton_Top || Key == EKeys::T))
         {
             if (!Event.IsRepeat()) TransferResource();
             return FReply::Handled();
@@ -1589,7 +1611,7 @@ public:
                 ToggleResourceSource();
                 return FReply::Handled();
             }
-            if (ResourceActions.Transfer && FooterWidget->IsOverOptions(FooterPoint))
+            if (ResourceActions.Transfer && FooterWidget->IsOverTransfer(FooterPoint))
             {
                 TransferResource();
                 return FReply::Handled();
@@ -2808,14 +2830,23 @@ private:
 
     TOptional<FResourceDropTarget> GetResourceDropTarget(bool bTransfer = false) const
     {
-        if (ActionSection.Get() != ResourcesSection || bSavedSetsOpen || bResourceRadialsOpen
+        if ((!bTransfer && ActionSection.Get() != ResourcesSection) || bSavedSetsOpen || bResourceRadialsOpen
             || !ResourceActions.Read || (bTransfer ? !ResourceActions.Transfer : !ResourceActions.Drop) || !ResourceActions.Poll
             || ResourceRequest.IsValid() || ResourceDropRequest.IsValid() || ResourceResult || bResourceClosing)
         {
             return {};
         }
         const auto* Tile = GetSelectedTile();
-        const FString Stack = ResourcePreviewTile.IsValid() ? ResourceId : Tile ? ResourceItemId(*Tile) : FString();
+        if (!SlotPicker && ActionSection.Get() != ResourcesSection)
+        {
+            if (!Tile || !Tile->GetInspectorItem()) return {};
+            const auto& Card = *Tile->GetInspectorItem();
+            if (CIInventoryRowData::Read(Card, "definitionIdentifier").IsEmpty()
+                || ResourceItemId(*Tile) == CIInventoryRowData::Read(Card, "equipmentSlotIdentifier").ToString()) return {};
+        }
+        const FString Stack = SlotPicker && SlotPicker->Choices.IsValidIndex(SlotChoice)
+            ? SlotPicker->Choices[SlotChoice].Identifier
+            : ResourcePreviewTile.IsValid() ? ResourceId : Tile ? ResourceItemId(*Tile) : FString();
         const auto State = Stack.IsEmpty() ? TOptional<FCIInventoryStackState>() : ResourceActions.Read(Stack);
         if (!State || !(bTransfer ? State->bCanTransfer : State->bCanDrop))
         {

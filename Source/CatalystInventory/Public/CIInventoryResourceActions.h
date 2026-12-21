@@ -78,6 +78,8 @@ struct FCIInventoryResourceActions
     // Optional owner section. Recipient tokens are opaque to Inventory.
     TFunction<FCIInventoryPermissions()> ReadPermissions;
     TFunction<void(FGuid, ECIInventoryPermission)> SetPermission;
+    // When set, only Resources is selectable. The original inventory remains intact.
+    TFunction<bool(FName)> ResourceFilter;
     FText ToggleLabel;
     FText TransferLabel;
 };

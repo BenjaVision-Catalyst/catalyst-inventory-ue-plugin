@@ -29,6 +29,8 @@ public:
     UFUNCTION(BlueprintPure, Category = "Catalyst|Inventory")
     bool HasInventory() const { return Inventory.IsSet(); }
 
+    void SetResourceFilter(TFunction<bool(FName)> Filter);
+
     UFUNCTION(BlueprintCallable, Category = "Catalyst|Inventory|Layout")
     void SetHalfSize(bool bEnabled);
     class UCIInventoryShell* GetInventoryShell() const;
@@ -78,6 +80,7 @@ private:
     TObjectPtr<UWidgetSwitcher> MainPanel;
     std::string ProfileFieldId;
     std::string InventoryFieldId;
+    TFunction<bool(FName)> ResourceFilter;
     bool bConstructed = false;
     bool bHalfSize = false;
 };

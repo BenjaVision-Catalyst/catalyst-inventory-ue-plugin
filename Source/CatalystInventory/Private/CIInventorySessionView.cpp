@@ -60,6 +60,7 @@ void UCIInventorySessionView::SetResourceActions(FCIInventoryResourceActions Act
     if (auto* Inventory = GetInventoryView())
     {
         Inventory->GetInventoryShell()->SetResourceActions(ResourceActions);
+        Inventory->SetResourceFilter(ResourceActions.ResourceFilter);
     }
 }
 
@@ -165,6 +166,7 @@ void UCIInventorySessionView::Refresh()
         Shell->SetSlotPickerSource(SlotPickerSource);
         Shell->SetPagedSources(RequestResourcePage, InspectorSource);
         Shell->SetResourceActions(ResourceActions);
+        Content->SetResourceFilter(ResourceActions.ResourceFilter);
         if (CreateSavedSet)
         {
             Shell->SetCreateSavedSetAction([WeakThis = TWeakObjectPtr<UCIInventorySessionView>(this)](bool bOutfit) {

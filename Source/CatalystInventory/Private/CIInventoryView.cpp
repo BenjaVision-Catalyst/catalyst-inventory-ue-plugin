@@ -8,6 +8,8 @@
 #include "CIEquipmentTile.h"
 #include "CIInventoryTile.h"
 #include "CIInventoryShell.h"
+#include "CIInventoryRowData.h"
+#include "Presentation/CFMenu.h"
 #include "CIResourceTile.h"
 #include "Components/HorizontalBox.h"
 #include "Components/NamedSlot.h"
@@ -43,7 +45,7 @@ struct FGridGroup
     TArray<std::string> Fields;
 };
 
-TArray<FGridGroup> ReadGridGroups(const FCFMagritteBinding& Binding)
+TArray<FGridGroup> ReadGridGroups(const FCFMagritteBinding& Binding, const TFunction<bool(FName)>& Filter)
 {
     TArray<FGridGroup> Groups;
     for (const auto& Field : Binding.Describe().orderedChildren())
@@ -61,6 +63,12 @@ TArray<FGridGroup> ReadGridGroups(const FCFMagritteBinding& Binding)
             Current = &Groups.Emplace_GetRef(FGridGroup{Name, {}, {}});
         }
         auto Items = Binding.Related(Field->id, MAX_int32);
+        if (Filter)
+        {
+            Items.RemoveAll([&](const auto& Row) {
+                return !Filter(FName(*CIInventoryRowData::Read(Row, "definitionIdentifier").ToString()));
+            });
+        }
         for (int32 Index = 0; Index < Items.Num(); ++Index)
         {
             Current->Fields.Add(Field->id);
@@ -190,7 +198,7 @@ UCIResourceTile* MakeResourceTile(UCFSpanGrid& Grid, const FCFMagritteBinding& I
 }
 
 bool CollectGridUpdates(UCFSpanGrid& Grid, const FCFMagritteBinding& Before, const FCFMagritteBinding& After,
-    TArray<FTileUpdate>& Updates, TArray<FResourceAppend>* Appends, bool& bInsertBeforeTail)
+    TArray<FTileUpdate>& Updates, TArray<FResourceAppend>* Appends, bool& bInsertBeforeTail, const TFunction<bool(FName)>& Filter)
 {
     TArray<UCIInventoryTile*> Tiles;
     for (auto* Child : Grid.GetAllChildren())
@@ -207,8 +215,8 @@ bool CollectGridUpdates(UCFSpanGrid& Grid, const FCFMagritteBinding& Before, con
             }
         }
     }
-    const auto OldGroups = ReadGridGroups(Before);
-    const auto NewGroups = ReadGridGroups(After);
+    const auto OldGroups = ReadGridGroups(Before, Filter);
+    const auto NewGroups = ReadGridGroups(After, Filter);
     if (OldGroups.Num() != NewGroups.Num())
     {
         return false;
@@ -257,8 +265,8 @@ class FCIInventorySection final : public FCFObject
 {
 public:
     FCIInventorySection(FCFMagritteBinding InBinding, UCIInventoryTileTheme* InTheme,
-        const TMap<FString, TObjectPtr<UTexture>>& InIcons, bool bInHalfSize, bool bInProjected)
-        : Binding(MoveTemp(InBinding)), Theme(InTheme), Icons(InIcons), bHalfSize(bInHalfSize), bProjected(bInProjected) {}
+        const TMap<FString, TObjectPtr<UTexture>>& InIcons, bool bInHalfSize, bool bInProjected, const TFunction<bool(FName)>& InFilter)
+        : Binding(MoveTemp(InBinding)), Theme(InTheme), Icons(InIcons), bHalfSize(bInHalfSize), bProjected(bInProjected), Filter(InFilter) {}
 
     FCFViewDescription MagritteDescription() const override
     {
@@ -312,7 +320,7 @@ private:
             GridTheme->GroupLabelTint);
 
         bool bHasItems = false;
-        for (const auto& Group : ReadGridGroups(Binding))
+        for (const auto& Group : ReadGridGroups(Binding, Filter))
         {
             if (Group.Items.IsEmpty())
             {
@@ -354,6 +362,7 @@ private:
     const TMap<FString, TObjectPtr<UTexture>>& Icons;
     bool bHalfSize;
     bool bProjected;
+    const TFunction<bool(FName)>& Filter;
 };
 }
 
@@ -411,7 +420,7 @@ bool UCIInventoryView::UpdateMountedInventory(const FCFMagritteBinding& Binding)
             const int32 FirstUpdate = Updates.Num();
             bool bInsertBeforeTail = false;
             if (!CollectGridUpdates(*Grid, *Before, *After, Updates, bResources ? &ResourceAppends : nullptr,
-                bInsertBeforeTail))
+                bInsertBeforeTail, ResourceFilter))
             {
                 return false;
             }
@@ -444,7 +453,7 @@ bool UCIInventoryView::UpdateMountedInventory(const FCFMagritteBinding& Binding)
     {
         auto* Shell = GetInventoryShell();
         const float Offset = ResourceGrid->GetScrollOffset();
-        ResourceSlot->SetContent(FCIInventorySection(*ReflowResources, TileTheme, ItemIcons, bHalfSize, Shell != nullptr)
+        ResourceSlot->SetContent(FCIInventorySection(*ReflowResources, TileTheme, ItemIcons, bHalfSize, Shell != nullptr, ResourceFilter)
             .AsView({*WidgetTree, ViewState.ToSharedRef()}));
         if (Shell)
         {
@@ -531,7 +540,7 @@ void UCIInventoryView::PresentSection(int32 Index, UCFMenuItem*)
     auto* Slot = CastChecked<UNamedSlot>(MainPanel->GetChildAt(Index));
     if (!Slot->GetContent() && Section)
     {
-        Slot->SetContent(FCIInventorySection(MoveTemp(*Section), TileTheme, ItemIcons, bHalfSize, Shell != nullptr)
+        Slot->SetContent(FCIInventorySection(MoveTemp(*Section), TileTheme, ItemIcons, bHalfSize, Shell != nullptr, ResourceFilter)
             .AsView({*WidgetTree, ViewState.ToSharedRef()}));
     }
 }
@@ -544,6 +553,29 @@ UTexture* UCIInventoryView::FindItemIcon(const FString& DefinitionIdentifier) co
 UCIInventoryShell* UCIInventoryView::GetInventoryShell() const
 {
     return WidgetTree ? Cast<UCIInventoryShell>(WidgetTree->RootWidget) : nullptr;
+}
+
+void UCIInventoryView::SetResourceFilter(TFunction<bool(FName)> Filter)
+{
+    if ((!ResourceFilter && !Filter) || !MainPanel || !GetInventoryShell()) return;
+    ResourceFilter = MoveTemp(Filter);
+    auto* Menu = GetInventoryShell()->GetMenu();
+    int32 Resources = INDEX_NONE;
+    for (int32 Index = 0; Index < SectionDescriptions.Num(); ++Index)
+    {
+        const bool bResource = SectionDescriptions[Index]->id == "resources";
+        if (bResource) Resources = Index;
+        if (auto* Tab = Menu->GetChildAt(Index))
+        {
+            const bool bEnabled = !ResourceFilter || bResource;
+            Tab->SetIsEnabled(bEnabled);
+            Tab->SetRenderOpacity(bEnabled ? 1.f : .35f);
+        }
+        CastChecked<UNamedSlot>(MainPanel->GetChildAt(Index))->SetContent(nullptr);
+    }
+    if (ResourceFilter && Resources != INDEX_NONE) Menu->SelectItem(Resources);
+    PresentSection(MainPanel->GetActiveWidgetIndex(), nullptr);
+    GetInventoryShell()->RefreshGridNavigation(0.f);
 }
 
 void UCIInventoryView::SetHalfSize(bool bEnabled)
