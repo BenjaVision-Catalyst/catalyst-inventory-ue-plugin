@@ -182,7 +182,8 @@ public:
 
     bool bShowZeroCount = false;
     bool bStatusRow = false;
-    FText StatusText;
+    void SetStatusRowText(const FText& Name, const FText& Status);
+    const FText& GetStatusText() const { return StatusText; }
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Inventory Tile", meta = (EditCondition = "bShowCount"))
     int64 Count = 0;
@@ -229,7 +230,9 @@ protected:
 private:
     UTexture* ResolveTileIcon() const;
     TWeakPtr<SWidget> TileFrame;
+    TWeakPtr<class STextBlock> StatusLabel;
     TOptional<FCFMagritteBinding> InspectorItem;
+    FText StatusText;
     uint32 ItemPresentationRevision = 0;
     FText ItemLabel;
     FName EmptySlotIdentifier;

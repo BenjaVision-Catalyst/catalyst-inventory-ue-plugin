@@ -484,7 +484,9 @@ public:
         const bool bResources = CurrentSection == ResourcesSection;
         const FCFControllerButtonStyle ButtonStyle{
             Style.ActionLabelFont, Style.ActionGlyphFont, Style.Ink, Style.ShoulderFill, Style.ShoulderInk};
-        double Right = Geometry.GetLocalSize().X;
+        // Leave room for fractional glyph widths on the projected permission footer.
+        const double ActionEdge = Geometry.GetLocalSize().X - (CurrentSection == PermissionsSection ? 12.0 : 0.0);
+        double Right = ActionEdge;
         double Y = 2.0;
 
         const auto DrawPrompt = [&](const FText& Label, const FKey& KeyboardKey, const FKey& ControllerKey,
@@ -503,19 +505,19 @@ public:
         CloseBounds = FSlateRect(Right + ActionPromptGap, 0.0, Geometry.GetLocalSize().X, 25.0);
         if (CurrentSection == PermissionsSection)
         {
-            const double ConfirmRight = Right;
-            DrawPrompt(NSLOCTEXT("Inventory", "CycleAccess", "Change"), EKeys::Enter,
-                EKeys::Gamepad_FaceButton_Bottom, CanSelectAccess.Get());
-            ConfirmBounds = FSlateRect(Right + ActionPromptGap, 0.0, ConfirmRight, 25.0);
-            if (CanResetAccess.Get())
-            {
-                const double ResetRight = Right;
-                DrawPrompt(NSLOCTEXT("Inventory", "ClearAccess", "Clear"), EKeys::F2, EKeys::Gamepad_FaceButton_Left);
-                OptionsBounds = FSlateRect(Right + ActionPromptGap, 0.0, ResetRight, 25.0);
-            }
             const double CategoryRight = Right;
             DrawPrompt(NSLOCTEXT("Inventory", "ResourceCategories", "Categories"), EKeys::C, EKeys::Gamepad_RightTrigger);
             SavedSetsBounds = FSlateRect(Right + ActionPromptGap, 0.0, CategoryRight, 25.0);
+            Right = ActionEdge;
+            Y += 28.0;
+            const double ConfirmRight = Right;
+            DrawPrompt(NSLOCTEXT("Inventory", "CycleAccess", "Change Permission"), EKeys::Enter,
+                EKeys::Gamepad_FaceButton_Bottom, CanSelectAccess.Get());
+            ConfirmBounds = FSlateRect(Right + ActionPromptGap, 25.0, ConfirmRight, FooterHeight);
+            const double ResetRight = Right;
+            const bool bCanClear = CanResetAccess.Get();
+            DrawPrompt(NSLOCTEXT("Inventory", "ClearAccess", "Clear"), EKeys::F2, EKeys::Gamepad_RightThumbstick, bCanClear);
+            if (bCanClear) OptionsBounds = FSlateRect(Right + ActionPromptGap, 25.0, ResetRight, FooterHeight);
             return Layer + 2;
         }
         if (SlotPickerOpen.Get())
@@ -1212,12 +1214,13 @@ public:
         const bool bRadials = Key == EKeys::F2 || Key == EKeys::Gamepad_FaceButton_Left;
         if (ActionSection.Get() == PermissionsSection)
         {
-            if (bConfirmSlot || bBackSlot || bRadials)
+            const bool bClear = Key == EKeys::F2 || Key == EKeys::Gamepad_RightThumbstick;
+            if (bConfirmSlot || bBackSlot || bClear)
             {
-                if (Event.IsRepeat()) return FReply::Handled();
+                if (Event.IsRepeat() || (bClear && bSavedSetsOpen)) return FReply::Handled();
                 if (bSavedSetsOpen) SetSavedSetsState(false, SavedSetIndex);
                 else if (bBackSlot) OnClose.ExecuteIfBound();
-                else CyclePermission(bRadials);
+                else CyclePermission(bClear);
                 return FReply::Handled();
             }
             if (Key == EKeys::Gamepad_Special_Right || Key == EKeys::Tab || Key == EKeys::Gamepad_FaceButton_Top
@@ -2590,12 +2593,10 @@ private:
         {
             const auto& Row = AccessList.Rows[I];
             auto* Tile = PermissionTiles[I].Get();
-            Tile->Label = FText::FromString(Row.Name);
             FString Status = PermissionName(Row.Mode);
             if (Row.Mode == ECIInventoryPermission::None && Row.Effective != ECIInventoryPermission::None)
                 Status += TEXT(" · Inherits ") + PermissionName(Row.Effective);
-            Tile->StatusText = FText::FromString(Status);
-            Tile->InvalidateLayoutAndVolatility();
+            Tile->SetStatusRowText(FText::FromString(Row.Name), FText::FromString(Status));
         }
     }
 
@@ -3658,6 +3659,8 @@ private:
                     {
                         const FVector2D Raster(FMath::CeilToDouble(ContentPixels.X) + 2.f * TileSurfacePaddingPixels,
                             FMath::CeilToDouble(ContentPixels.Y) + 2.f * TileSurfacePaddingPixels);
+                        // The capture paints a borrowed widget outside the normal grid prepass.
+                        if (Tile->bStatusRow && Cached->Revision != Revision) Widget->SlatePrepass(PaintScale);
                         const auto Capture = SNew(SCIInventoryTileCapture).Tile(Widget)
                             .TileSize(TileSize).Padding(TileSurfacePaddingPixels / PaintScale);
                         DrawToTexture(Cached->Texture, Capture, Raster, DeltaTime, PaintScale);

@@ -72,6 +72,17 @@ UCIInventoryTile::UCIInventoryTile()
     IconBrush.DrawAs = ESlateBrushDrawType::Image;
 }
 
+void UCIInventoryTile::SetStatusRowText(const FText& Name, const FText& Status)
+{
+    if (Label.EqualTo(Name) && StatusText.EqualTo(Status)) return;
+    Label = Name;
+    StatusText = Status;
+    if (const auto Text = StatusLabel.Pin()) Text->SetText(StatusText);
+    // Focused rows are projected from a texture keyed by the presentation revision.
+    ++ItemPresentationRevision;
+    InvalidateLayoutAndVolatility();
+}
+
 void UCIInventoryTile::BindItem(const FCFMagritteBinding& Item)
 {
     InspectorItem = Item;
@@ -222,6 +233,7 @@ TSharedRef<SWidget> UCIInventoryTile::RebuildWidget()
 void UCIInventoryTile::ReleaseSlateResources(bool bReleaseChildren)
 {
     TileFrame.Reset();
+    StatusLabel.Reset();
     Super::ReleaseSlateResources(bReleaseChildren);
 }
 
@@ -238,15 +250,15 @@ TSharedRef<SWidget> UCIInventoryTile::BuildTileContent()
 {
     if (bStatusRow)
     {
+        const auto Text = SNew(STextBlock).Text(StatusText)
+            .Font_Lambda([this] { return GetInventoryTheme().CountFont; })
+            .ColorAndOpacity_Lambda([this] { return FSlateColor(GetInventoryTheme().TextTint); });
+        StatusLabel = Text;
         return SNew(SHorizontalBox)
             + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(12, 0)
             [BuildTileLabel()]
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 12, 0)
-            [
-                SNew(STextBlock).Text_Lambda([this] { return StatusText; })
-                .Font_Lambda([this] { return GetInventoryTheme().CountFont; })
-                .ColorAndOpacity_Lambda([this] { return FSlateColor(GetInventoryTheme().TextTint); })
-            ];
+            [Text];
     }
     return SNew(SBox)
         .MinDesiredWidth_Lambda([this] { return FOptionalSize(GetInventoryTheme().MinimumSize.X); })
