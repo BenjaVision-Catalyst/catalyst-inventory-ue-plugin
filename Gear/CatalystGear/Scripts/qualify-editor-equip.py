@@ -20,6 +20,8 @@ def main():
                         help='Directory containing the matching server credentials and sign-in.json.')
     parser.add_argument('--inventory-snapshot', type=Path,
                         help='Resume a local snapshot with --serve, or browse a read-only copy with --play-in-editor.')
+    parser.add_argument('--pie-timeout', type=int, choices=(240, 480), default=240,
+                        help='Allow additional time for a cold FirstPlanet editor launch.')
     parser.add_argument('--paged-inventory', action='store_true', help='Qualify FirstPlanet with 100 weapons and 150 resource stacks.')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--play-in-editor', action='store_true',
@@ -96,7 +98,7 @@ def main():
         # A persistent editor Gateway must retire Users sessions even when
         # the editor closes without sending operation 102.
         **({'connection_events': True} if args.serve else {})))
-    duration = 240 if args.play_in_editor else 90
+    duration = args.pie_timeout if args.play_in_editor else 90
     stop_path = output / 'stop'
     deadline = '' if args.serve else f' or: [worker clock currentMillis - started >= {duration * 1000}]'
     enter = '' if args.serve else '[lease during: ['

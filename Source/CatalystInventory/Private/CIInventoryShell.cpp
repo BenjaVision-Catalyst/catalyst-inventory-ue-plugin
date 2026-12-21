@@ -383,6 +383,7 @@ public:
         SLATE_ATTRIBUTE(bool, SlotPickerAvailable)
         SLATE_ATTRIBUTE(bool, SlotChoiceAvailable)
         SLATE_ATTRIBUTE(bool, ResourceOpen)
+        SLATE_ATTRIBUTE(FText, TransferLabel)
         SLATE_ATTRIBUTE(bool, ResourceAvailable)
         SLATE_ATTRIBUTE(bool, ResourceCanSplit)
         SLATE_ATTRIBUTE(bool, ResourceCanJoin)
@@ -410,6 +411,7 @@ public:
         SlotPickerAvailable = Args._SlotPickerAvailable;
         SlotChoiceAvailable = Args._SlotChoiceAvailable;
         ResourceOpen = Args._ResourceOpen;
+        TransferLabel = Args._TransferLabel;
         ResourceAvailable = Args._ResourceAvailable;
         ResourceCanSplit = Args._ResourceCanSplit;
         ResourceCanJoin = Args._ResourceCanJoin;
@@ -507,8 +509,11 @@ public:
         {
             const bool bCanToggleRadials = RadialsAvailable.Get() && !bResourceSelected;
             const double RadialsRight = Right;
-            DrawPrompt(NSLOCTEXT("Inventory", "ResourceRadials", "Radials"), EKeys::F2,
-                EKeys::Gamepad_FaceButton_Left, bCanToggleRadials);
+            if (TransferLabel.Get().IsEmpty())
+            {
+                DrawPrompt(NSLOCTEXT("Inventory", "ResourceRadials", "Radials"), EKeys::F2,
+                    EKeys::Gamepad_FaceButton_Left, bCanToggleRadials);
+            }
             if (bCanToggleRadials)
             {
                 OptionsBounds = FSlateRect(Right + ActionPromptGap, 0.0, RadialsRight, 25.0);
@@ -536,10 +541,11 @@ public:
             }
             const double DropRight = Right;
             const auto DropIndicator = ResourceDropIndicator.Get();
-            DrawPrompt(NSLOCTEXT("Inventory", "ResourceDrop", "Drop"), EKeys::Delete, EKeys::Gamepad_RightThumbstick,
+            DrawPrompt(TransferLabel.Get().IsEmpty() ? NSLOCTEXT("Inventory", "ResourceDrop", "Drop") : TransferLabel.Get(),
+                EKeys::Delete, EKeys::Gamepad_RightThumbstick,
                 ResourceCanDrop.Get() || DropIndicator.bAnimating, true, DropIndicator);
             ResourceDropBounds = FSlateRect(Right + ActionPromptGap, 25.0, DropRight, FooterHeight);
-            if (bResourceSelected)
+            if (bResourceSelected && TransferLabel.Get().IsEmpty())
             {
                 const double SplitRight = Right;
                 DrawPrompt(NSLOCTEXT("Inventory", "SplitResource", "Split"), EKeys::S, EKeys::Gamepad_FaceButton_Top,
@@ -589,6 +595,7 @@ private:
     TAttribute<bool> SlotPickerAvailable;
     TAttribute<bool> SlotChoiceAvailable;
     TAttribute<bool> ResourceOpen;
+    TAttribute<FText> TransferLabel;
     TAttribute<bool> ResourceAvailable;
     TAttribute<bool> ResourceCanSplit;
     TAttribute<bool> ResourceCanJoin;
@@ -676,6 +683,7 @@ public:
                 .SlotPickerAvailable_Lambda([this] { return SlotPickerSource && HasSavedSets(ActionSection.Get()); })
                 .SlotChoiceAvailable_Lambda([this] { return SlotPicker && SlotPicker->Equip && SlotPicker->Choices.IsValidIndex(SlotChoice); })
                 .ResourceOpen_Lambda([this] { return ResourcePreviewTile.IsValid() && ResourceFrameHoldUntil == 0.0 && !IsResourceCommitted(); })
+                .TransferLabel_Lambda([this] { return ResourceActions.TransferLabel; })
                 .ResourceAvailable_Lambda([this] { return ResourceActions.Read && GetSelectedTile() && !ResourceDropRequest.IsValid(); })
                 .ResourceCanSplit_Lambda([this] { return CanCommitResource(false); })
                 .ResourceCanJoin_Lambda([this] { return CanCommitResource(true); })

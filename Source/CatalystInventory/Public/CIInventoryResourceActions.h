@@ -51,6 +51,9 @@ struct FCIInventoryResourceActions
     TFunction<void(bool)> SetRadialsOpen;
     TFunction<FCIInventoryResourceRadialAvailability(const FCIInventoryResourceRadialInput&)> UpdateRadials;
     bool bPublishesAfterLanding = false;
+    // A device can send the selected quantity to another inventory using the
+    // same hold interaction. Leave empty for the ordinary world drop action.
+    FText TransferLabel;
 };
 
 inline FVector2D CIResourcePreviewAnchor(FVector2D Source, FVector2D SourceExtent, FVector2D& PreviewExtent,
