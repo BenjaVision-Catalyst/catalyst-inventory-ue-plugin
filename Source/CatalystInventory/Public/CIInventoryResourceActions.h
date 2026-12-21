@@ -8,6 +8,7 @@ struct FCIInventoryStackState
     bool bCanSplit = false;
     bool bCanJoin = false;
     bool bCanDrop = false;
+    bool bCanTransfer = false;
 };
 
 struct FCIInventoryStackTransfer
@@ -51,8 +52,10 @@ struct FCIInventoryResourceActions
     TFunction<void(bool)> SetRadialsOpen;
     TFunction<FCIInventoryResourceRadialAvailability(const FCIInventoryResourceRadialInput&)> UpdateRadials;
     bool bPublishesAfterLanding = false;
-    // A device can send the selected quantity to another inventory using the
-    // same hold interaction. Leave empty for the ordinary world drop action.
+    // Device sessions keep world drops independent of transfers.
+    TFunction<bool(const FGuid&, const FString&, int32, int32)> Transfer;
+    TFunction<void()> ToggleSource;
+    FText ToggleLabel;
     FText TransferLabel;
 };
 

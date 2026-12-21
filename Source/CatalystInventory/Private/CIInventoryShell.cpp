@@ -387,6 +387,7 @@ public:
         SLATE_ATTRIBUTE(bool, ResourceAvailable)
         SLATE_ATTRIBUTE(bool, ResourceCanSplit)
         SLATE_ATTRIBUTE(bool, ResourceCanJoin)
+        SLATE_ATTRIBUTE(bool, ResourceCanTransfer)
         SLATE_ATTRIBUTE(bool, ResourceCanDrop)
         SLATE_ATTRIBUTE(FCFControllerHoldIndicator, ResourceDropIndicator)
         SLATE_ATTRIBUTE(bool, RadialsAvailable)
@@ -415,6 +416,7 @@ public:
         ResourceAvailable = Args._ResourceAvailable;
         ResourceCanSplit = Args._ResourceCanSplit;
         ResourceCanJoin = Args._ResourceCanJoin;
+        ResourceCanTransfer = Args._ResourceCanTransfer;
         ResourceCanDrop = Args._ResourceCanDrop;
         ResourceDropIndicator = Args._ResourceDropIndicator;
         RadialsAvailable = Args._RadialsAvailable;
@@ -541,11 +543,17 @@ public:
             }
             const double DropRight = Right;
             const auto DropIndicator = ResourceDropIndicator.Get();
-            DrawPrompt(TransferLabel.Get().IsEmpty() ? NSLOCTEXT("Inventory", "ResourceDrop", "Drop") : TransferLabel.Get(),
+            DrawPrompt(NSLOCTEXT("Inventory", "ResourceDrop", "Drop"),
                 EKeys::Delete, EKeys::Gamepad_RightThumbstick,
                 ResourceCanDrop.Get() || DropIndicator.bAnimating, true, DropIndicator);
             ResourceDropBounds = FSlateRect(Right + ActionPromptGap, 25.0, DropRight, FooterHeight);
-            if (bResourceSelected && TransferLabel.Get().IsEmpty())
+            if (!TransferLabel.Get().IsEmpty())
+            {
+                const double TransferRight = Right;
+                DrawPrompt(TransferLabel.Get(), EKeys::T, EKeys::Gamepad_FaceButton_Top, ResourceCanTransfer.Get());
+                OptionsBounds = FSlateRect(Right + ActionPromptGap, 25.0, TransferRight, FooterHeight);
+            }
+            else if (bResourceSelected)
             {
                 const double SplitRight = Right;
                 DrawPrompt(NSLOCTEXT("Inventory", "SplitResource", "Split"), EKeys::S, EKeys::Gamepad_FaceButton_Top,
@@ -599,6 +607,7 @@ private:
     TAttribute<bool> ResourceAvailable;
     TAttribute<bool> ResourceCanSplit;
     TAttribute<bool> ResourceCanJoin;
+    TAttribute<bool> ResourceCanTransfer;
     TAttribute<bool> ResourceCanDrop;
     TAttribute<FCFControllerHoldIndicator> ResourceDropIndicator;
     mutable FSlateRect ResourceDropBounds;
@@ -675,6 +684,24 @@ public:
         SavedSetsTexture.Reset();
         if (InMenu)
         {
+            if (ResourceActions.ToggleSource)
+            {
+                const auto& Style = InMenu->GetMenuTheme();
+                const bool bKeyboard = InMenu->PreviousPrompt.ToString() == TEXT("Q");
+                const auto Platform = bKeyboard ? ECFControllerPlatform::Keyboard
+                    : InMenu->PreviousPrompt.ToString() == TEXT("L1") ? ECFControllerPlatform::PlayStation : ECFControllerPlatform::Xbox;
+                const FCFControllerButtonStyle ButtonStyle{
+                    Style.ActionLabelFont, Style.ActionGlyphFont, Style.Ink, Style.ShoulderFill, Style.ShoulderInk};
+                MenuWidget = SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().AutoWidth()[InMenu->TakeWidget()]
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(16, 0, 0, 0)
+                    [
+                        SNew(SCFControllerButton)
+                        .Platform(Platform).Style(ButtonStyle)
+                        .ControllerKey(EKeys::Gamepad_Special_Right).KeyboardKey(EKeys::Tab)
+                        .Label(ResourceActions.ToggleLabel)
+                    ];
+            }
             SAssignNew(FooterWidget, SCIInventoryActionFooter)
                 .Menu(InMenu)
                 .Section(ActionSection)
@@ -687,6 +714,7 @@ public:
                 .ResourceAvailable_Lambda([this] { return ResourceActions.Read && GetSelectedTile() && !ResourceDropRequest.IsValid(); })
                 .ResourceCanSplit_Lambda([this] { return CanCommitResource(false); })
                 .ResourceCanJoin_Lambda([this] { return CanCommitResource(true); })
+                .ResourceCanTransfer_Lambda([this] { return GetResourceDropTarget(true).IsSet(); })
                 .ResourceCanDrop_Lambda([this] { return GetResourceDropTarget().IsSet(); })
                 .ResourceDropIndicator_Lambda([this] { return ResourceDropHold.GetIndicator(ResourceDropClock); })
                 .RadialsAvailable_Lambda([this] { return ResourceActions.UpdateRadials && ResourceActions.SetRadialsOpen; })
@@ -781,7 +809,12 @@ public:
         NavigationGrid.Reset();
         LastGridViewport = FVector2D::ZeroVector;
     }
-    void SetResourceActions(FCIInventoryResourceActions Actions) { ResourceActions = MoveTemp(Actions); }
+    void SetResourceActions(FCIInventoryResourceActions Actions)
+    {
+        const bool bUpdateMenu = ResourceActions.ToggleSource || Actions.ToggleSource;
+        ResourceActions = MoveTemp(Actions);
+        if (bUpdateMenu && Menu.IsValid()) SetMenu(Menu.Get());
+    }
     bool HasResourceInteraction() const { return ResourceDropRequest.IsValid() || (ResourcePreviewTile.IsValid() && ResourceFrameHoldUntil == 0.0); }
 
     void SetResourceRadialsOpen(bool bOpen)
@@ -1166,6 +1199,16 @@ public:
                 return FReply::Handled();
             }
         }
+        if (ResourceActions.ToggleSource && (Key == EKeys::Gamepad_Special_Right || Key == EKeys::Tab))
+        {
+            if (!Event.IsRepeat()) ToggleResourceSource();
+            return FReply::Handled();
+        }
+        if (ResourceActions.Transfer && (Key == EKeys::Gamepad_FaceButton_Top || Key == EKeys::T))
+        {
+            if (!Event.IsRepeat()) TransferResource();
+            return FReply::Handled();
+        }
         if (ActionSection.Get() == ResourcesSection && !bResourceRadialsOpen
             && (Key == EKeys::Delete || Key == EKeys::Gamepad_RightThumbstick))
         {
@@ -1490,6 +1533,21 @@ public:
             const auto Layout = GetLayout(Geometry.GetLocalSize());
             const FVector2D PlanePoint = Layout.Left.Unproject(Geometry.AbsoluteToLocal(Event.GetScreenSpacePosition()));
             const FVector2D FooterPoint = (PlanePoint - Layout.FooterOrigin) / Layout.Scale;
+            if (ResourceActions.ToggleSource && Menu.IsValid() && Layout.MenuFit > 0.)
+            {
+                const double X = (PlanePoint.X - Layout.MainOrigin.X) / Layout.MenuFit + FirstMenuItemX;
+                if (X >= Menu->TakeWidget()->GetDesiredSize().X && X <= MenuWidget->GetDesiredSize().X
+                    && PlanePoint.Y >= Layout.MenuInset && PlanePoint.Y <= Layout.MenuInset + Layout.MenuExtent.Y)
+                {
+                    ToggleResourceSource();
+                    return FReply::Handled();
+                }
+            }
+            if (ResourceActions.Transfer && FooterWidget->IsOverOptions(FooterPoint))
+            {
+                TransferResource();
+                return FReply::Handled();
+            }
             if (bResourceRadialsOpen)
             {
                 if (FooterWidget->IsOverOptions(FooterPoint) || FooterWidget->IsOverClose(FooterPoint))
@@ -2610,10 +2668,10 @@ private:
         bool operator==(const FResourceDropTarget&) const = default;
     };
 
-    TOptional<FResourceDropTarget> GetResourceDropTarget() const
+    TOptional<FResourceDropTarget> GetResourceDropTarget(bool bTransfer = false) const
     {
         if (ActionSection.Get() != ResourcesSection || bSavedSetsOpen || bResourceRadialsOpen
-            || !ResourceActions.Read || !ResourceActions.Drop || !ResourceActions.Poll
+            || !ResourceActions.Read || (bTransfer ? !ResourceActions.Transfer : !ResourceActions.Drop) || !ResourceActions.Poll
             || ResourceRequest.IsValid() || ResourceDropRequest.IsValid() || ResourceResult || bResourceClosing)
         {
             return {};
@@ -2621,7 +2679,7 @@ private:
         const auto* Tile = GetSelectedTile();
         const FString Stack = ResourcePreviewTile.IsValid() ? ResourceId : Tile ? ResourceItemId(*Tile) : FString();
         const auto State = Stack.IsEmpty() ? TOptional<FCIInventoryStackState>() : ResourceActions.Read(Stack);
-        if (!State || !State->bCanDrop)
+        if (!State || !(bTransfer ? State->bCanTransfer : State->bCanDrop))
         {
             return {};
         }
@@ -2632,6 +2690,28 @@ private:
             return {};
         }
         return FResourceDropTarget{Stack, State->Count, Quantity};
+    }
+
+    void ToggleResourceSource()
+    {
+        if (ResourceDropRequest.IsValid() || ResourceRequest.IsValid() || ResourceResult) return;
+        ReleaseResourceDrop(ResourceDropKey);
+        if (ResourcePreviewTile.IsValid()) ResetResourcePreview();
+        ResourceActions.ToggleSource();
+    }
+
+    void TransferResource()
+    {
+        if (ResourceDropKey.IsValid()) return;
+        const auto Target = GetResourceDropTarget(true);
+        if (!Target) return;
+        const FGuid Request = FGuid::NewGuid();
+        if (ResourceActions.Transfer(Request, Target->Stack, Target->Count, Target->Quantity))
+        {
+            ResourceDropTarget = *Target;
+            ResourceDropRequest = Request;
+            ResourceDropDeadline = FPlatformTime::Seconds() + 8.0;
+        }
     }
 
     bool BeginResourceDrop(const FKey& Key)
