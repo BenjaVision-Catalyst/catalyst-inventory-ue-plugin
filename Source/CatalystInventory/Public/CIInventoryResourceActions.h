@@ -43,6 +43,22 @@ struct FCIInventoryResourceRadialAvailability
     bool bCanClear = false;
 };
 
+struct FCIInventoryPermissionRow
+{
+    FGuid Token;
+    FString Name;
+    int32 Level = 0;
+    bool operator==(const FCIInventoryPermissionRow&) const = default;
+};
+
+struct FCIInventoryPermissions
+{
+    TArray<FCIInventoryPermissionRow> Players;
+    bool bSaving = false;
+    bool bFailed = false;
+    bool operator==(const FCIInventoryPermissions&) const = default;
+};
+
 struct FCIInventoryResourceActions
 {
     TFunction<TOptional<FCIInventoryStackState>(const FString&)> Read;
@@ -55,6 +71,10 @@ struct FCIInventoryResourceActions
     // Device sessions keep world drops independent of transfers.
     TFunction<bool(const FGuid&, const FString&, int32, int32)> Transfer;
     TFunction<void()> ToggleSource;
+    // Optional owner section. Recipient tokens are opaque to Inventory.
+    TFunction<FCIInventoryPermissions()> ReadPermissions;
+    TFunction<void(FGuid, int32)> SetPermission;
+    TArray<FText> PermissionLevels;
     FText ToggleLabel;
     FText TransferLabel;
 };
