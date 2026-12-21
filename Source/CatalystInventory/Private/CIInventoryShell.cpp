@@ -86,9 +86,14 @@ bool HasSavedSets(FName Section)
     return Section == GearSection || Section == ApparelSection;
 }
 
+bool HasCategories(FName Section)
+{
+    return Section == ResourcesSection || Section == PermissionsSection;
+}
+
 bool HasNavigableGrid(FName Section)
 {
-    return HasSavedSets(Section) || Section == ResourcesSection;
+    return HasSavedSets(Section) || HasCategories(Section);
 }
 
 FIntPoint NavigationDirection(const FKey& Key)
@@ -384,7 +389,7 @@ public:
         SLATE_ATTRIBUTE(bool, SlotPickerAvailable)
         SLATE_ATTRIBUTE(bool, SlotChoiceAvailable)
         SLATE_ATTRIBUTE(bool, ResourceOpen)
-        SLATE_ATTRIBUTE(bool, EditingAccess)
+        SLATE_ATTRIBUTE(bool, CanResetAccess)
         SLATE_ATTRIBUTE(bool, CanSelectAccess)
         SLATE_ATTRIBUTE(FText, ToggleLabel)
         SLATE_ATTRIBUTE(FText, TransferLabel)
@@ -416,7 +421,7 @@ public:
         SlotPickerAvailable = Args._SlotPickerAvailable;
         SlotChoiceAvailable = Args._SlotChoiceAvailable;
         ResourceOpen = Args._ResourceOpen;
-        EditingAccess = Args._EditingAccess;
+        CanResetAccess = Args._CanResetAccess;
         CanSelectAccess = Args._CanSelectAccess;
         ToggleLabel = Args._ToggleLabel;
         TransferLabel = Args._TransferLabel;
@@ -493,16 +498,24 @@ public:
             Right -= ActionPromptGap;
         };
 
-        DrawPrompt(EditingAccess.Get() || SlotPickerOpen.Get() || ResourceOpen.Get() ? NSLOCTEXT("Inventory", "SlotPickerBack", "Back")
+        DrawPrompt(SlotPickerOpen.Get() || ResourceOpen.Get() ? NSLOCTEXT("Inventory", "SlotPickerBack", "Back")
             : NSLOCTEXT("Inventory", "CloseActionLabel", "Close"), EKeys::BackSpace, EKeys::Gamepad_FaceButton_Right);
         CloseBounds = FSlateRect(Right + ActionPromptGap, 0.0, Geometry.GetLocalSize().X, 25.0);
         if (CurrentSection == PermissionsSection)
         {
             const double ConfirmRight = Right;
-            DrawPrompt(EditingAccess.Get() ? NSLOCTEXT("Inventory", "ConfirmAccess", "Confirm")
-                : NSLOCTEXT("Inventory", "EditAccess", "Edit"), EKeys::Enter,
+            DrawPrompt(NSLOCTEXT("Inventory", "CycleAccess", "Change"), EKeys::Enter,
                 EKeys::Gamepad_FaceButton_Bottom, CanSelectAccess.Get());
             ConfirmBounds = FSlateRect(Right + ActionPromptGap, 0.0, ConfirmRight, 25.0);
+            if (CanResetAccess.Get())
+            {
+                const double ResetRight = Right;
+                DrawPrompt(NSLOCTEXT("Inventory", "ClearAccess", "Clear"), EKeys::F2, EKeys::Gamepad_FaceButton_Left);
+                OptionsBounds = FSlateRect(Right + ActionPromptGap, 0.0, ResetRight, 25.0);
+            }
+            const double CategoryRight = Right;
+            DrawPrompt(NSLOCTEXT("Inventory", "ResourceCategories", "Categories"), EKeys::C, EKeys::Gamepad_RightTrigger);
+            SavedSetsBounds = FSlateRect(Right + ActionPromptGap, 0.0, CategoryRight, 25.0);
             return Layer + 2;
         }
         if (SlotPickerOpen.Get())
@@ -626,7 +639,7 @@ private:
     TAttribute<bool> SlotPickerAvailable;
     TAttribute<bool> SlotChoiceAvailable;
     TAttribute<bool> ResourceOpen;
-    TAttribute<bool> EditingAccess, CanSelectAccess;
+    TAttribute<bool> CanResetAccess, CanSelectAccess;
     TAttribute<FText> ToggleLabel;
     TAttribute<FText> TransferLabel;
     TAttribute<bool> ResourceAvailable;
@@ -718,9 +731,11 @@ public:
                 .SlotPickerAvailable_Lambda([this] { return SlotPickerSource && HasSavedSets(ActionSection.Get()); })
                 .SlotChoiceAvailable_Lambda([this] { return SlotPicker && SlotPicker->Equip && SlotPicker->Choices.IsValidIndex(SlotChoice); })
                 .ResourceOpen_Lambda([this] { return ResourcePreviewTile.IsValid() && ResourceFrameHoldUntil == 0.0 && !IsResourceCommitted(); })
-                .EditingAccess_Lambda([this] { return EditingToken.IsValid(); })
-                .CanSelectAccess_Lambda([this] { return !AccessList.bSaving && (EditingToken.IsValid()
-                    || (AccessList.Rows.IsValidIndex(AccessIndex) && AccessList.Rows[AccessIndex].Token.IsValid())); })
+                .CanResetAccess_Lambda([this] {
+                    const auto* Row = SelectedPermission();
+                    return Row && Row->Mode != ECIInventoryPermission::None && !AccessList.bSaving && !bSavedSetsOpen;
+                })
+                .CanSelectAccess_Lambda([this] { return !AccessList.bSaving && SelectedPermission(); })
                 .ToggleLabel_Lambda([this] { return ResourceActions.ToggleSource ? ResourceActions.ToggleLabel : FText::GetEmpty(); })
                 .TransferLabel_Lambda([this] { return ResourceActions.TransferLabel; })
                 .ResourceAvailable_Lambda([this] { return ResourceActions.Read && GetSelectedTile() && !ResourceDropRequest.IsValid(); })
@@ -908,9 +923,8 @@ public:
     {
         ReleaseResourceDrop(ResourceDropKey);
         SetResourceRadialsOpen(false);
-        EditingToken.Invalidate();
-        AccessWidget.Reset();
-        AccessIndex = FirstAccessRow = 0;
+        AccessList = {};
+        PermissionTiles.Reset();
         NavigationInput = {};
         TabSelections = GetTabSelections();
         SlotPicker.Reset();
@@ -1198,18 +1212,16 @@ public:
         const bool bRadials = Key == EKeys::F2 || Key == EKeys::Gamepad_FaceButton_Left;
         if (ActionSection.Get() == PermissionsSection)
         {
-            if (bConfirmSlot || bBackSlot)
+            if (bConfirmSlot || bBackSlot || bRadials)
             {
-                if (!Event.IsRepeat()) ChooseAccess(bBackSlot);
+                if (Event.IsRepeat()) return FReply::Handled();
+                if (bSavedSetsOpen) SetSavedSetsState(false, SavedSetIndex);
+                else if (bBackSlot) OnClose.ExecuteIfBound();
+                else CyclePermission(bRadials);
+                return FReply::Handled();
             }
-            else if (Key == EKeys::Gamepad_LeftShoulder || Key == EKeys::Q ||
-                Key == EKeys::Gamepad_RightShoulder || Key == EKeys::E)
-            {
-                if (!Event.IsRepeat() && Menu.IsValid())
-                    Menu->StepSelection(Key == EKeys::Q || Key == EKeys::Gamepad_LeftShoulder ? -1 : 1);
-            }
-            else MoveNavigation(NavigationDirection(Key));
-            return FReply::Handled();
+            if (Key == EKeys::Gamepad_Special_Right || Key == EKeys::Tab || Key == EKeys::Gamepad_FaceButton_Top
+                || Key == EKeys::T || Key == EKeys::Gamepad_LeftTrigger) return FReply::Handled();
         }
         if (bResourceRadialsOpen)
         {
@@ -1366,14 +1378,14 @@ public:
             }
             return FReply::Handled();
         }
-        if (Key == EKeys::Gamepad_LeftTrigger)
+        if (Key == (ActionSection.Get() == PermissionsSection ? EKeys::Gamepad_RightTrigger : EKeys::Gamepad_LeftTrigger))
         {
             NavigationInput.bTriggerButton = true;
             return UpdateNavigationTrigger() ? FReply::Handled() : FReply::Unhandled();
         }
         if (HasNavigableGrid(ActionSection.Get()))
         {
-            if (Key == EKeys::C && ActionSection.Get() == ResourcesSection)
+            if (Key == EKeys::C && HasCategories(ActionSection.Get()))
             {
                 if (!Event.IsRepeat())
                 {
@@ -1434,7 +1446,7 @@ public:
     FReply OnKeyUp(const FGeometry&, const FKeyEvent& Event) override
     {
         const FKey Key = Event.GetKey();
-        if (Key == EKeys::Gamepad_LeftTrigger)
+        if (Key == (ActionSection.Get() == PermissionsSection ? EKeys::Gamepad_RightTrigger : EKeys::Gamepad_LeftTrigger))
         {
             NavigationInput.bTriggerButton = false;
             return UpdateNavigationTrigger() ? FReply::Handled() : FReply::Unhandled();
@@ -1471,9 +1483,9 @@ public:
             RightStickScroll = -FMath::Sign(Axis) * Strength;
             return HasNavigableGrid(ActionSection.Get()) ? FReply::Handled() : FReply::Unhandled();
         }
-        if (Key == EKeys::Gamepad_LeftTriggerAxis)
+        if (Key == (ActionSection.Get() == PermissionsSection ? EKeys::Gamepad_RightTriggerAxis : EKeys::Gamepad_LeftTriggerAxis))
         {
-            if (ActionSection.Get() == PermissionsSection || SlotPicker) { return FReply::Handled(); }
+            if (SlotPicker) { return FReply::Handled(); }
             NavigationInput.TriggerAxis = Event.GetAnalogValue();
             return UpdateNavigationTrigger() ? FReply::Handled() : FReply::Unhandled();
         }
@@ -1506,11 +1518,6 @@ public:
 
     FReply OnMouseWheel(const FGeometry& Geometry, const FPointerEvent& Event) override
     {
-        if (ActionSection.Get() == PermissionsSection)
-        {
-            MoveNavigation({0, Event.GetWheelDelta() > 0 ? -1 : 1});
-            return FReply::Handled();
-        }
         if (HasResourceInteraction())
         {
             return FReply::Handled();
@@ -1530,7 +1537,7 @@ public:
                 return FReply::Handled();
             }
         }
-        if (ActionSection.Get() == ResourcesSection && NavigationGrid.IsValid())
+        if (HasCategories(ActionSection.Get()) && NavigationGrid.IsValid())
         {
             const auto Layout = GetLayout(Geometry.GetLocalSize());
             const auto Point = Layout.Left.Unproject(Geometry.AbsoluteToLocal(Event.GetScreenSpacePosition()));
@@ -1567,22 +1574,11 @@ public:
             const auto Layout = GetLayout(Geometry.GetLocalSize());
             const FVector2D PlanePoint = Layout.Left.Unproject(Geometry.AbsoluteToLocal(Event.GetScreenSpacePosition()));
             const FVector2D FooterPoint = (PlanePoint - Layout.FooterOrigin) / Layout.Scale;
-            if (ActionSection.Get() == PermissionsSection)
+            if (ActionSection.Get() == PermissionsSection &&
+                (FooterWidget->IsOverConfirm(FooterPoint) || FooterWidget->IsOverOptions(FooterPoint)))
             {
-                if (FooterWidget->IsOverClose(FooterPoint)) ChooseAccess(true);
-                else if (FooterWidget->IsOverConfirm(FooterPoint)) ChooseAccess(false);
-                else
-                {
-                    const auto Point = (PlanePoint - Layout.MainOrigin) / Layout.Scale;
-                    const int32 Row = FirstAccessRow + FMath::FloorToInt((Point.Y - SlotPickerHeadingHeight) / AccessHeight);
-                    if (Point.X >= 0 && Point.X < Layout.MainExtent.X / Layout.Scale
-                        && Point.Y >= SlotPickerHeadingHeight && Row >= FirstAccessRow
-                        && Row < FirstAccessRow + VisibleAccessRows(Layout) && Row < AccessCount())
-                    {
-                        AccessIndex = Row;
-                        ChooseAccess(false);
-                    }
-                }
+                if (bSavedSetsOpen) SetSavedSetsState(false, SavedSetIndex);
+                else CyclePermission(FooterWidget->IsOverOptions(FooterPoint));
                 return FReply::Handled();
             }
             if (ResourceActions.ToggleSource && FooterWidget->IsOverSourceToggle(FooterPoint))
@@ -1717,7 +1713,7 @@ public:
                         {
                             continue;
                         }
-                        if (ActionSection.Get() == ResourcesSection)
+                        if (HasCategories(ActionSection.Get()))
                         {
                             SelectResourceCategory(Row.Index);
                             return FReply::Handled().SetUserFocus(SharedThis(this), EFocusCause::Mouse);
@@ -1732,7 +1728,7 @@ public:
                     }
                 }
             }
-            if (ActionSection.Get() == ResourcesSection)
+            if (HasCategories(ActionSection.Get()))
             {
                 if (FooterWidget->IsOverSavedSets(FooterPoint))
                 {
@@ -1754,6 +1750,7 @@ public:
                             if (Widget && TileBounds(*Widget, *GridWidget, Layout.Scale).IsInside(PlanePoint - Bounds.Min))
                             {
                                 GridFocus = {X, Y};
+                                if (ActionSection.Get() == PermissionsSection) CyclePermission(false);
                                 return FReply::Handled().SetUserFocus(SharedThis(this), EFocusCause::Mouse);
                             }
                         }
@@ -1858,7 +1855,7 @@ public:
             }
             ResetResourcePreview();
         }
-        if ((HasNavigableGrid(ActionSection.Get()) || ActionSection.Get() == PermissionsSection) && !OptionsWindow.IsValid())
+        if (HasNavigableGrid(ActionSection.Get()) && !OptionsWindow.IsValid())
         {
             MoveNavigation(NavigationInput.Step(Now));
         }
@@ -1878,14 +1875,16 @@ public:
 
         UWidget* ActivePanel = MainPanel.IsValid() ? MainPanel->GetActiveWidget() : nullptr;
         UWidget* Content = GetPanelContent(ActivePanel);
-        SetNavigationGrid(HasNavigableGrid(ActionSection.Get()) ? Cast<UCFSpanGrid>(Content) : nullptr);
+        auto* GridPanel = HasNavigableGrid(ActionSection.Get()) ? Cast<UCFSpanGrid>(Content) : nullptr;
+        if (GridPanel && ActionSection.Get() == PermissionsSection) SyncPermissionTiles(*GridPanel);
+        SetNavigationGrid(GridPanel);
         if (ActionSection.Get() == ResourcesSection && RequestResourcePage)
         {
             const bool bNearEnd = GridFocus.Y + 3 >= NavigationRows.Num();
             RequestResourcePage(bNearEnd);
         }
         SyncPagedSlotChoices();
-        if (ActionSection.Get() == ResourcesSection && RightStickScroll != 0.f && !OptionsWindow.IsValid() && !HasResourceInteraction())
+        if (HasCategories(ActionSection.Get()) && RightStickScroll != 0.f && !OptionsWindow.IsValid() && !HasResourceInteraction())
         {
             const float Speed = 640.f * (1.f + 2.f * FMath::Square(RightStickScroll));
             ScrollResources(RightStickScroll * Speed * DeltaTime);
@@ -1934,12 +1933,7 @@ public:
         {
             SlotPickerWidget.Reset();
         }
-        if (Section == PermissionsSection)
-        {
-            DrawPermissions(Layout, DeltaTime);
-            return;
-        }
-        RenderInspector(Layout, DeltaTime);
+        if (Section != PermissionsSection) RenderInspector(Layout, DeltaTime);
         const auto Extent = Layout.MainExtent;
         if (Extent.GetMin() >= 1.0)
         {
@@ -1999,7 +1993,7 @@ public:
             UpdateLiftedTiles(Layout, bSeparateFocus);
             TickResourcePreview(Layout, DeltaTime);
             UpdateResourceRadials(Layout, Size);
-            if (FooterWidget && (Section == GearSection || Section == ApparelSection || Section == ResourcesSection))
+            if (FooterWidget && (Section == GearSection || Section == ApparelSection || HasCategories(Section)))
             {
                 DrawToTexture(FooterTexture, FooterWidget.ToSharedRef(),
                     FVector2D(TargetSize.X - MainRightGuardPixels,
@@ -2028,7 +2022,7 @@ public:
                 const auto Sidebar = GetSidebarGeometry(Layout, Size.X);
                 const double Height = Extent.Y / Layout.Scale;
                 auto* Theme = InventoryTheme.Get();
-                const bool bCategories = Section == ResourcesSection;
+                const bool bCategories = HasCategories(Section);
                 const bool bRowsChanged = bCategories
                     ? SavedSetsPresentation.Rows.Update(ResourceCategoryEntries, ResourceCategoryIndex, Now, false)
                     : SavedSetsPresentation.Rows.Update(SavedSets, SavedSetIndex, Now);
@@ -2086,11 +2080,7 @@ public:
             });
         }
         PaintBackdrops(Geometry, Elements, Layer, Layout);
-        if (ActionSection.Get() == PermissionsSection && AccessTexture.IsValid())
-        {
-            DrawSurface(Geometry, Elements, Layer + 1, Layout.Left, AccessTexture.Get(), Layout.MainOrigin, Layout.MainExtent);
-        }
-        else if (SlotPicker && SlotPickerTexture.IsValid() && Layout.MainExtent.GetMin() > 0.0)
+        if (SlotPicker && SlotPickerTexture.IsValid() && Layout.MainExtent.GetMin() > 0.0)
         {
             const FBox2D Bounds(Layout.MainOrigin, Layout.MainOrigin + Layout.MainExtent);
             DrawSurface(Geometry, Elements, Layer + 1, Layout.Left, SlotPickerTexture.Get(),
@@ -2100,7 +2090,7 @@ public:
         else if (MainTexture.IsValid() && Layout.MainExtent.GetMin() > 0.0)
         {
             DrawMainGrid(Geometry, Elements, Layer + 1, Layout);
-            if (ActionSection.Get() == ResourcesSection)
+            if (HasCategories(ActionSection.Get()))
             {
                 if (const auto* Grid = NavigationGrid.Get(); Grid && Grid->GetViewFraction() < 1.f)
                 {
@@ -2159,7 +2149,7 @@ private:
         const bool bHandled = HasNavigableGrid(Section);
         if (bToggle && bHandled && !OptionsWindow.IsValid())
         {
-            if (Section == ResourcesSection)
+            if (HasCategories(Section))
             {
                 ToggleResourceCategories();
             }
@@ -2209,7 +2199,7 @@ private:
             if (!Cells || !IsVisible(*Cells))
             {
                 auto* Heading = Box ? Cast<UTextBlock>(Box->GetContent()) : nullptr;
-                if (ActionSection.Get() == ResourcesSection && Heading)
+                if (HasCategories(ActionSection.Get()) && Heading)
                 {
                     PendingCategory = Heading;
                 }
@@ -2243,7 +2233,7 @@ private:
                 NavigationRows.Add(MoveTemp(Row));
             }
         }
-        if (ActionSection.Get() == ResourcesSection)
+        if (HasCategories(ActionSection.Get()))
         {
             ResourceCategoryIndex = FMath::Clamp(ResourceCategoryIndex, 0, FMath::Max(0, ResourceCategoryRows.Num() - 1));
             if (ResourceCategoryRows.IsEmpty() && bSavedSetsOpen)
@@ -2286,7 +2276,7 @@ private:
             }
         }
         GridFocus = StepInventoryGrid(NavigationRows, GridFocus, FIntPoint::ZeroValue);
-        if (ActionSection.Get() == ResourcesSection && !bKeepResourceScroll)
+        if (HasCategories(ActionSection.Get()) && !bKeepResourceScroll)
         {
             RevealResourceSelection();
         }
@@ -2519,162 +2509,96 @@ private:
         Draw(ThumbOffset, ThumbOffset + ThumbHeight, Style.ThumbTint);
     }
 
-    static constexpr float AccessHeight = 62.f;
     FCIInventoryPermissions AccessList;
-    bool bDraftRead = false, bDraftWrite = false;
-    FGuid EditingToken;
-    int32 AccessIndex = 0, FirstAccessRow = 0, PaintedAccessIndex = INDEX_NONE;
-    FVector2D AccessExtent = FVector2D::ZeroVector;
-    TSharedPtr<SWidget> AccessWidget;
-    TStrongObjectPtr<UTextureRenderTarget2D> AccessTexture;
-    FSlateRoundedBoxBrush AccessBrush{FLinearColor::Transparent, 0.f};
-    FSlateRoundedBoxBrush SelectedAccessBrush{FLinearColor::Transparent, 0.f};
+    TArray<TWeakObjectPtr<UCIInventoryTile>> PermissionTiles;
 
-    int32 AccessCount() const
+    const FCIInventoryPermissionRow* SelectedPermission() const
     {
-        const int32 Index = EditingPlayer();
-        return Index == INDEX_NONE ? AccessList.Rows.Num() : (AccessList.Rows[Index].bCanInherit ? 4 : 3);
+        return GetSelectedTile() && AccessList.Rows.IsValidIndex(GridFocus.Y) ? &AccessList.Rows[GridFocus.Y] : nullptr;
     }
 
-    int32 VisibleAccessRows(const FInventoryShellLayout& Layout) const
+    void CyclePermission(bool bReset)
     {
-        return FMath::Max(1, FMath::FloorToInt((Layout.MainExtent.Y / Layout.Scale - SlotPickerHeadingHeight) / AccessHeight));
+        const auto* Row = SelectedPermission();
+        if (!Row || AccessList.bSaving || !ResourceActions.SetPermission) return;
+        using Mode = ECIInventoryPermission;
+        if (bReset && Row->Mode == Mode::None) return;
+        const Mode Next = bReset ? Mode::None : Row->Mode == Mode::None ? Mode::FullAccess
+            : Row->Mode == Mode::FullAccess ? Mode::DropBox
+            : Row->Mode == Mode::DropBox ? Mode::NoAccess : Mode::None;
+        ResourceActions.SetPermission(Row->Token, Next);
     }
 
-    int32 EditingPlayer() const
+    static FString PermissionName(ECIInventoryPermission Mode)
     {
-        if (!EditingToken.IsValid()) return INDEX_NONE;
-        return AccessList.Rows.IndexOfByPredicate([this](const auto& Row) { return Row.Token == EditingToken; });
-    }
-
-    void ChooseAccess(bool bBack)
-    {
-        if (EditingToken.IsValid())
+        switch (Mode)
         {
-            const int32 Index = EditingPlayer();
-            if (!bBack && Index != INDEX_NONE && !AccessList.bSaving && ResourceActions.SetPermission
-                && AccessList.Rows[Index].Token.IsValid())
-            {
-                if (AccessIndex < 2)
-                {
-                    bool& Flag = AccessIndex == 0 ? bDraftRead : bDraftWrite;
-                    Flag = !Flag;
-                    AccessWidget.Reset();
-                    return;
-                }
-                ResourceActions.SetPermission(EditingToken, bDraftRead, bDraftWrite, AccessIndex == 3);
-            }
-            AccessIndex = FMath::Max(0, Index);
-            EditingToken.Invalidate();
+        case ECIInventoryPermission::FullAccess: return TEXT("Full Access");
+        case ECIInventoryPermission::DropBox: return TEXT("Drop Box");
+        case ECIInventoryPermission::NoAccess: return TEXT("No Access");
+        default: return TEXT("None");
         }
-        else if (bBack)
-        {
-            OnClose.ExecuteIfBound();
-            return;
-        }
-        else if (!AccessList.bSaving && AccessList.Rows.IsValidIndex(AccessIndex))
-        {
-            const auto& Row = AccessList.Rows[AccessIndex];
-            if (!Row.Token.IsValid()) return;
-            EditingToken = Row.Token;
-            bDraftRead = Row.bRead;
-            bDraftWrite = Row.bWrite;
-            AccessIndex = 0;
-        }
-        AccessWidget.Reset();
     }
 
-    void DrawPermissions(const FInventoryShellLayout& Layout, float DeltaTime)
+    void SyncPermissionTiles(UCFSpanGrid& Grid)
     {
-        if (!ResourceActions.ReadPermissions || !FooterWidget || Layout.MainExtent.GetMin() < 1.) return;
+        if (!ResourceActions.ReadPermissions) return;
         auto Latest = ResourceActions.ReadPermissions();
-        if (Latest != AccessList)
+        if (Latest == AccessList && NavigationGrid.Get() == &Grid) return;
+        bool bRebuild = NavigationGrid.Get() != &Grid || Latest.Rows.Num() != PermissionTiles.Num();
+        for (int32 I = 0; !bRebuild && I < Latest.Rows.Num(); ++I)
+            bRebuild = Latest.Rows[I].Token != AccessList.Rows[I].Token
+                || Latest.Rows[I].Category != AccessList.Rows[I].Category || !PermissionTiles[I].IsValid();
+
+        const auto* Previous = SelectedPermission();
+        const FGuid Selected = Previous ? Previous->Token : FGuid();
+        AccessList = MoveTemp(Latest);
+        if (bRebuild)
         {
-            const FGuid Selected = !EditingToken.IsValid() && AccessList.Rows.IsValidIndex(AccessIndex)
-                ? AccessList.Rows[AccessIndex].Token : EditingToken;
-            AccessList = MoveTemp(Latest);
-            // Empty group rows have no token and must never capture initial focus.
-            const int32 Index = Selected.IsValid() ? AccessList.Rows.IndexOfByPredicate(
-                [Selected](const auto& Row) { return Row.Token == Selected; }) : INDEX_NONE;
-            if (Index == INDEX_NONE) EditingToken.Invalidate();
-            if (!EditingToken.IsValid()) AccessIndex = FMath::Max(Index, 0);
-            AccessWidget.Reset();
-        }
-        const auto* Theme = InventoryTheme.Get();
-        const int32 Visible = VisibleAccessRows(Layout);
-        if (!AccessWidget || AccessIndex != PaintedAccessIndex || Layout.MainExtent != AccessExtent)
-        {
-            PaintedAccessIndex = AccessIndex;
-            AccessExtent = Layout.MainExtent;
-            FirstAccessRow = FMath::Clamp(FirstAccessRow, FMath::Max(0, AccessIndex - Visible + 1),
-                FMath::Min(AccessIndex, FMath::Max(0, AccessCount() - Visible)));
-            AccessBrush = FSlateRoundedBoxBrush(Theme->Style.Background, 0.f, Theme->Style.Border, Theme->Style.Stroke);
-            SelectedAccessBrush = FSlateRoundedBoxBrush(Theme->Style.FocusedBackground, 0.f, Theme->InspectorStatAccent, 2.f);
-            const int32 Player = EditingPlayer();
-            const bool bEditing = Player != INDEX_NONE;
-            FText Heading = NSLOCTEXT("Inventory", "AccessGroups", "Chest access");
-            if (bEditing) Heading = FText::FromString(AccessList.Rows[Player].Name);
-            else if (AccessList.bSaving) Heading = NSLOCTEXT("Inventory", "SavingAccess", "Saving permissions…");
-            else if (AccessList.bFailed) Heading = NSLOCTEXT("Inventory", "AccessFailed", "Change failed. Select a row to retry.");
-            auto Content = SNew(SVerticalBox)
-                + SVerticalBox::Slot().AutoHeight()
-                [SNew(SBox).HeightOverride(SlotPickerHeadingHeight).VAlign(VAlign_Center)
-                    [InspectorText(Heading, Theme->GroupLabelFont)]];
-            if (!AccessCount())
-                Content->AddSlot().AutoHeight()[InspectorText(
-                    NSLOCTEXT("Inventory", "AccessEmpty", "No other players connected"), Theme->LabelFont)];
-            for (int32 I = FirstAccessRow; I < FMath::Min(AccessCount(), FirstAccessRow + Visible); ++I)
+            SetNavigationGrid(nullptr);
+            PermissionTiles.Reset();
+            const auto* Theme = InventoryTheme.Get();
+            Grid.Configure(1, 54.f,
+                Theme->TileGap, Theme->RowGap, Theme->GroupGap, Theme->GroupLabelHeight, Theme->GroupLabelPadding,
+                Theme->GroupLabelFont, Theme->GroupLabelTint);
+            auto* Surface = Theme->CreateProjectedSurfaceTheme(&Grid);
+            FString Category;
+            for (const auto& Row : AccessList.Rows)
             {
-                FText Name, Status;
-                if (bEditing)
+                if (Category != Row.Category)
                 {
-                    static const FText Choices[] = {
-                        NSLOCTEXT("Inventory", "ChestRead", "Read · View contents"),
-                        NSLOCTEXT("Inventory", "ChestWrite", "Write · Deposit items"),
-                        NSLOCTEXT("Inventory", "ApplyRights", "Apply"),
-                        NSLOCTEXT("Inventory", "InheritRights", "Use global permissions")
-                    };
-                    Name = Choices[I];
-                    if (I < 2) Status = (I == 0 ? bDraftRead : bDraftWrite)
-                        ? NSLOCTEXT("Inventory", "AccessOn", "On") : NSLOCTEXT("Inventory", "AccessOff", "Off");
-                    else if (I == 2 && bDraftRead && bDraftWrite)
-                        Status = NSLOCTEXT("Inventory", "BothRights", "Includes withdrawals");
+                    Category = Row.Category;
+                    Grid.AddHeading(FText::FromString(Category));
                 }
-                else
-                {
-                    const auto& Row = AccessList.Rows[I];
-                    Name = FText::FromString(Row.Name);
-                    const FString Rights = Row.bRead ? (Row.bWrite ? TEXT("Read + write") : TEXT("Read only"))
-                        : (Row.bWrite ? TEXT("Write only") : TEXT("No access"));
-                    Status = Row.Token.IsValid()
-                        ? FText::FromString(Row.bInherited ? TEXT("Global · ") + Rights : Rights)
-                        : NSLOCTEXT("Inventory", "NoRecipients", "None available");
-                }
-                Content->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
-                [
-                    SNew(SBox).HeightOverride(AccessHeight - 6)
-                    [
-                        SNew(SBorder).BorderImage(I == AccessIndex ? &SelectedAccessBrush : &AccessBrush)
-                        .Padding(FMargin(14, 0)).VAlign(VAlign_Center)
-                        [
-                            SNew(SHorizontalBox)
-                            + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
-                            [SNew(SBox).Clipping(EWidgetClipping::ClipToBounds)[InspectorText(Name, Theme->LabelFont)]]
-                            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10, 0, 0, 0)
-                            [InspectorText(Status, Theme->CountFont)]
-                        ]
-                    ]
-                ];
+                auto* Tile = NewObject<UCIInventoryTile>(&Grid);
+                Tile->Theme = Surface;
+                Tile->bShowTier = false;
+                Tile->bStatusRow = true;
+                Tile->GridColumnSpan = 1;
+                Grid.AddItem(*Tile, 1);
+                PermissionTiles.Add(Tile);
             }
-            AccessWidget = Content;
+            SetNavigationGrid(&Grid);
+            if (Selected.IsValid())
+            {
+                const int32 Index = AccessList.Rows.IndexOfByPredicate([Selected](const auto& Row) { return Row.Token == Selected; });
+                GridFocus = {0, FMath::Max(0, Index)};
+                RevealResourceSelection();
+            }
         }
-        const float Scale = Layout.Scale * ProjectionRasterScale;
-        const FVector2D Size(FMath::CeilToInt(Layout.MainExtent.X * ProjectionRasterScale),
-            FMath::CeilToInt(Layout.MainExtent.Y * ProjectionRasterScale));
-        DrawToTexture(AccessTexture, AccessWidget.ToSharedRef(), Size, DeltaTime, Scale);
-        DrawToTexture(FooterTexture, FooterWidget.ToSharedRef(), {Size.X, double(FMath::CeilToInt(FooterHeight * Scale))},
-            DeltaTime, Scale);
+        for (int32 I = 0; I < AccessList.Rows.Num(); ++I)
+        {
+            const auto& Row = AccessList.Rows[I];
+            auto* Tile = PermissionTiles[I].Get();
+            Tile->Label = FText::FromString(Row.Name);
+            FString Status = PermissionName(Row.Mode);
+            if (Row.Mode == ECIInventoryPermission::None && Row.Effective != ECIInventoryPermission::None)
+                Status += TEXT(" · Inherits ") + PermissionName(Row.Effective);
+            Tile->StatusText = FText::FromString(Status);
+            Tile->InvalidateLayoutAndVolatility();
+        }
     }
+
 
     TSharedRef<SWidget> BuildSlotPicker(const FInventoryShellLayout& Layout)
     {
@@ -2733,11 +2657,6 @@ private:
         {
             return;
         }
-        if (ActionSection.Get() == PermissionsSection)
-        {
-            AccessIndex = FMath::Clamp(AccessIndex + Direction.Y, 0, FMath::Max(0, AccessCount() - 1));
-            return;
-        }
         if (HasResourceInteraction())
         {
             ChangeResourceQuantity(Direction);
@@ -2752,7 +2671,7 @@ private:
         {
             if (Direction.Y != 0)
             {
-                if (ActionSection.Get() == ResourcesSection)
+                if (HasCategories(ActionSection.Get()))
                 {
                     SelectResourceCategory(ResourceCategoryIndex + Direction.Y);
                 }
@@ -2767,7 +2686,7 @@ private:
             ? Cast<UCFSpanGrid>(GetPanelContent(MainPanel->GetActiveWidget())) : nullptr);
         const auto Previous = GridFocus;
         GridFocus = StepInventoryGrid(NavigationRows, GridFocus, Direction);
-        if (ActionSection.Get() == ResourcesSection
+        if (HasCategories(ActionSection.Get())
             && (Previous != GridFocus || (Direction.Y < 0 && ResourceCategoryRows.Contains(GridFocus.Y))))
         {
             RevealResourceSelection(Direction.Y < 0);
@@ -4800,7 +4719,7 @@ private:
         {
             bInspectorScrollDirty = true;
         }
-        if (ActionSection.Get() != ResourcesSection && RightStickScroll != 0.f
+        if (!HasCategories(ActionSection.Get()) && RightStickScroll != 0.f
             && !bSavedSetsOpen && !OptionsWindow.IsValid())
         {
             ScrollInspector(RightStickScroll * 640.f * DeltaTime);
@@ -4857,12 +4776,6 @@ private:
         if (ActionSection.Get() != PermissionsSection && InspectorTexture.IsValid() && Layout.InspectorExtent.GetMin() >= 1.0)
         {
             PaintBackdrop(Layout.Right, Layout.InspectorOrigin, Layout.InspectorOrigin + Layout.InspectorExtent);
-        }
-        if (ActionSection.Get() == PermissionsSection)
-        {
-            const double Height = SlotPickerHeadingHeight + AccessHeight * FMath::Max(1, FMath::Min(AccessCount(), VisibleAccessRows(Layout)));
-            PaintBackdrop(Layout.Left, Layout.MainOrigin, Layout.MainOrigin + FVector2D(Layout.MainExtent.X, Height * Layout.Scale));
-            return;
         }
         if (SlotPicker && SlotPickerTexture.IsValid())
         {
@@ -5098,7 +5011,7 @@ private:
 
     void BuildSavedSetsCanvas(FName Section, UCIInventoryTileTheme& Theme, double PanelExtent)
     {
-        const bool bCategories = Section == ResourcesSection;
+        const bool bCategories = HasCategories(Section);
         const double HeadingHeight = SidebarHeadingHeight(Theme);
         SavedSetsRowHeight = bCategories ? 54.0 : FMath::Max(1.0, (PanelExtent - HeadingHeight
             - (FCIInventorySavedSetRows::VisibleCount - 1) * Theme.RowGap) / FCIInventorySavedSetRows::VisibleCount);
@@ -5114,7 +5027,7 @@ private:
             SavedSetsRailFrameSlot->SetZOrder(-1);
         }
         auto* Heading = NewObject<UTextBlock>(SavedSetsCanvas.Get());
-        Heading->SetText(Section == ResourcesSection ? NSLOCTEXT("Inventory", "ResourceCategories", "Categories")
+        Heading->SetText(HasCategories(Section) ? NSLOCTEXT("Inventory", "ResourceCategories", "Categories")
             : SavedSetsLabel(Section));
         Heading->SetVisibility(bCategories ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
         Heading->SetFont(Theme.GroupLabelFont);
@@ -5276,19 +5189,19 @@ private:
 
     double SidebarRowGap(const UCIInventoryTileTheme& Theme) const
     {
-        return ActionSection.Get() == ResourcesSection ? 0.0 : Theme.RowGap;
+        return HasCategories(ActionSection.Get()) ? 0.0 : Theme.RowGap;
     }
 
     double SidebarHeadingHeight(const UCIInventoryTileTheme& Theme) const
     {
-        return ActionSection.Get() == ResourcesSection ? 0.0
+        return HasCategories(ActionSection.Get()) ? 0.0
             : Theme.GroupLabelHeight + Theme.GroupLabelPadding.GetTotalSpaceAlong<Orient_Vertical>();
     }
 
     FCIInventorySidebarGeometry GetSidebarGeometry(const FInventoryShellLayout& Layout, double ViewportWidth) const
     {
         return {Layout.MainExtent.X, ViewportWidth, InventoryTheme.Get()->TileGap * Layout.Scale,
-            SavedSetsPresentation.Reveal.GetProgress(), ActionSection.Get() == ResourcesSection ? 44.0 * Layout.Scale : 0.0};
+            SavedSetsPresentation.Reveal.GetProgress(), HasCategories(ActionSection.Get()) ? 44.0 * Layout.Scale : 0.0};
     }
 
     void RedrawMenu()

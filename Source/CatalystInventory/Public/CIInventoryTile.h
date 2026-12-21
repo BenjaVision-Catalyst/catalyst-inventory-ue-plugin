@@ -181,6 +181,8 @@ public:
     bool bShowCount = false;
 
     bool bShowZeroCount = false;
+    bool bStatusRow = false;
+    FText StatusText;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Inventory Tile", meta = (EditCondition = "bShowCount"))
     int64 Count = 0;

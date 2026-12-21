@@ -236,6 +236,18 @@ void UCIInventoryTile::SetGridPaintSuppressed(bool bSuppressed)
 
 TSharedRef<SWidget> UCIInventoryTile::BuildTileContent()
 {
+    if (bStatusRow)
+    {
+        return SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(12, 0)
+            [BuildTileLabel()]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 12, 0)
+            [
+                SNew(STextBlock).Text_Lambda([this] { return StatusText; })
+                .Font_Lambda([this] { return GetInventoryTheme().CountFont; })
+                .ColorAndOpacity_Lambda([this] { return FSlateColor(GetInventoryTheme().TextTint); })
+            ];
+    }
     return SNew(SBox)
         .MinDesiredWidth_Lambda([this] { return FOptionalSize(GetInventoryTheme().MinimumSize.X); })
         .MinDesiredHeight_Lambda([this] { return FOptionalSize(GetInventoryTheme().MinimumSize.Y); })

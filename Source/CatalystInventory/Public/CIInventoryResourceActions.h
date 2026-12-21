@@ -43,15 +43,15 @@ struct FCIInventoryResourceRadialAvailability
     bool bCanClear = false;
 };
 
+enum class ECIInventoryPermission : uint8 { None, FullAccess, DropBox, NoAccess };
+
 struct FCIInventoryPermissionRow
 {
     FGuid Token;
     FString Name;
-    // An invalid token represents an empty, non-editable group.
-    bool bRead = false;
-    bool bWrite = false;
-    bool bCanInherit = false;
-    bool bInherited = false;
+    FString Category;
+    ECIInventoryPermission Mode = ECIInventoryPermission::None;
+    ECIInventoryPermission Effective = ECIInventoryPermission::None;
     bool operator==(const FCIInventoryPermissionRow&) const = default;
 };
 
@@ -77,7 +77,7 @@ struct FCIInventoryResourceActions
     TFunction<void()> ToggleSource;
     // Optional owner section. Recipient tokens are opaque to Inventory.
     TFunction<FCIInventoryPermissions()> ReadPermissions;
-    TFunction<void(FGuid, bool, bool, bool)> SetPermission;
+    TFunction<void(FGuid, ECIInventoryPermission)> SetPermission;
     FText ToggleLabel;
     FText TransferLabel;
 };

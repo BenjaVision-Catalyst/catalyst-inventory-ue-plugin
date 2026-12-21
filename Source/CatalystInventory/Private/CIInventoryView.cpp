@@ -289,7 +289,7 @@ private:
 
     UWidget* BuildGrid(const FCFViewContext& Context, const std::string& Kind) const
     {
-        const bool bResources = Kind == "resources";
+        const bool bResources = Kind == "resources" || Kind == "permissions";
         const bool bApparel = Kind == "apparel";
         const int32 Columns = (bResources ? 4 : 6) * (bHalfSize ? 2 : 1);
         const int32 Span = bResources ? 1 : (bApparel ? 2 : 3);
@@ -342,7 +342,7 @@ private:
                 bHasItems = true;
             }
         }
-        if (bResources && !bHasItems)
+        if (Kind == "resources" && !bHasItems)
         {
             Grid->AddHeading(NSLOCTEXT("Inventory", "EmptyResources", "No resources in inventory"));
         }
