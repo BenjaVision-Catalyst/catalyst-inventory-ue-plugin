@@ -47,13 +47,17 @@ struct FCIInventoryPermissionRow
 {
     FGuid Token;
     FString Name;
-    int32 Level = 0;
+    // An invalid token represents an empty, non-editable group.
+    bool bRead = false;
+    bool bWrite = false;
+    bool bCanInherit = false;
+    bool bInherited = false;
     bool operator==(const FCIInventoryPermissionRow&) const = default;
 };
 
 struct FCIInventoryPermissions
 {
-    TArray<FCIInventoryPermissionRow> Players;
+    TArray<FCIInventoryPermissionRow> Rows;
     bool bSaving = false;
     bool bFailed = false;
     bool operator==(const FCIInventoryPermissions&) const = default;
@@ -73,8 +77,7 @@ struct FCIInventoryResourceActions
     TFunction<void()> ToggleSource;
     // Optional owner section. Recipient tokens are opaque to Inventory.
     TFunction<FCIInventoryPermissions()> ReadPermissions;
-    TFunction<void(FGuid, int32)> SetPermission;
-    TArray<FText> PermissionLevels;
+    TFunction<void(FGuid, bool, bool, bool)> SetPermission;
     FText ToggleLabel;
     FText TransferLabel;
 };

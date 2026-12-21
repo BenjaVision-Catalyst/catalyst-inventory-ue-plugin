@@ -499,8 +499,8 @@ public:
         if (CurrentSection == PermissionsSection)
         {
             const double ConfirmRight = Right;
-            DrawPrompt(EditingAccess.Get() ? NSLOCTEXT("Inventory", "ApplyAccess", "Apply")
-                : NSLOCTEXT("Inventory", "SelectPlayer", "Select player"), EKeys::Enter,
+            DrawPrompt(EditingAccess.Get() ? NSLOCTEXT("Inventory", "ConfirmAccess", "Confirm")
+                : NSLOCTEXT("Inventory", "EditAccess", "Edit"), EKeys::Enter,
                 EKeys::Gamepad_FaceButton_Bottom, CanSelectAccess.Get());
             ConfirmBounds = FSlateRect(Right + ActionPromptGap, 0.0, ConfirmRight, 25.0);
             return Layer + 2;
@@ -719,7 +719,8 @@ public:
                 .SlotChoiceAvailable_Lambda([this] { return SlotPicker && SlotPicker->Equip && SlotPicker->Choices.IsValidIndex(SlotChoice); })
                 .ResourceOpen_Lambda([this] { return ResourcePreviewTile.IsValid() && ResourceFrameHoldUntil == 0.0 && !IsResourceCommitted(); })
                 .EditingAccess_Lambda([this] { return EditingToken.IsValid(); })
-                .CanSelectAccess_Lambda([this] { return !AccessList.bSaving && !AccessList.Players.IsEmpty(); })
+                .CanSelectAccess_Lambda([this] { return !AccessList.bSaving && (EditingToken.IsValid()
+                    || (AccessList.Rows.IsValidIndex(AccessIndex) && AccessList.Rows[AccessIndex].Token.IsValid())); })
                 .ToggleLabel_Lambda([this] { return ResourceActions.ToggleSource ? ResourceActions.ToggleLabel : FText::GetEmpty(); })
                 .TransferLabel_Lambda([this] { return ResourceActions.TransferLabel; })
                 .ResourceAvailable_Lambda([this] { return ResourceActions.Read && GetSelectedTile() && !ResourceDropRequest.IsValid(); })
@@ -2520,6 +2521,7 @@ private:
 
     static constexpr float AccessHeight = 62.f;
     FCIInventoryPermissions AccessList;
+    bool bDraftRead = false, bDraftWrite = false;
     FGuid EditingToken;
     int32 AccessIndex = 0, FirstAccessRow = 0, PaintedAccessIndex = INDEX_NONE;
     FVector2D AccessExtent = FVector2D::ZeroVector;
@@ -2530,7 +2532,8 @@ private:
 
     int32 AccessCount() const
     {
-        return EditingToken.IsValid() ? ResourceActions.PermissionLevels.Num() : AccessList.Players.Num();
+        const int32 Index = EditingPlayer();
+        return Index == INDEX_NONE ? AccessList.Rows.Num() : (AccessList.Rows[Index].bCanInherit ? 4 : 3);
     }
 
     int32 VisibleAccessRows(const FInventoryShellLayout& Layout) const
@@ -2540,7 +2543,8 @@ private:
 
     int32 EditingPlayer() const
     {
-        return AccessList.Players.IndexOfByPredicate([this](const auto& Row) { return Row.Token == EditingToken; });
+        if (!EditingToken.IsValid()) return INDEX_NONE;
+        return AccessList.Rows.IndexOfByPredicate([this](const auto& Row) { return Row.Token == EditingToken; });
     }
 
     void ChooseAccess(bool bBack)
@@ -2549,8 +2553,17 @@ private:
         {
             const int32 Index = EditingPlayer();
             if (!bBack && Index != INDEX_NONE && !AccessList.bSaving && ResourceActions.SetPermission
-                && AccessList.Players[Index].Level != AccessIndex)
-                ResourceActions.SetPermission(EditingToken, AccessIndex);
+                && AccessList.Rows[Index].Token.IsValid())
+            {
+                if (AccessIndex < 2)
+                {
+                    bool& Flag = AccessIndex == 0 ? bDraftRead : bDraftWrite;
+                    Flag = !Flag;
+                    AccessWidget.Reset();
+                    return;
+                }
+                ResourceActions.SetPermission(EditingToken, bDraftRead, bDraftWrite, AccessIndex == 3);
+            }
             AccessIndex = FMath::Max(0, Index);
             EditingToken.Invalidate();
         }
@@ -2559,11 +2572,14 @@ private:
             OnClose.ExecuteIfBound();
             return;
         }
-        else if (!AccessList.bSaving && AccessList.Players.IsValidIndex(AccessIndex))
+        else if (!AccessList.bSaving && AccessList.Rows.IsValidIndex(AccessIndex))
         {
-            const auto& Row = AccessList.Players[AccessIndex];
+            const auto& Row = AccessList.Rows[AccessIndex];
+            if (!Row.Token.IsValid()) return;
             EditingToken = Row.Token;
-            AccessIndex = Row.Level;
+            bDraftRead = Row.bRead;
+            bDraftWrite = Row.bWrite;
+            AccessIndex = 0;
         }
         AccessWidget.Reset();
     }
@@ -2572,15 +2588,14 @@ private:
     {
         if (!ResourceActions.ReadPermissions || !FooterWidget || Layout.MainExtent.GetMin() < 1.) return;
         auto Latest = ResourceActions.ReadPermissions();
-        Latest.Players.RemoveAll([this](const FCIInventoryPermissionRow& Row) {
-            return !Row.Token.IsValid() || !ResourceActions.PermissionLevels.IsValidIndex(Row.Level);
-        });
         if (Latest != AccessList)
         {
-            const FGuid Selected = !EditingToken.IsValid() && AccessList.Players.IsValidIndex(AccessIndex)
-                ? AccessList.Players[AccessIndex].Token : EditingToken;
+            const FGuid Selected = !EditingToken.IsValid() && AccessList.Rows.IsValidIndex(AccessIndex)
+                ? AccessList.Rows[AccessIndex].Token : EditingToken;
             AccessList = MoveTemp(Latest);
-            const int32 Index = AccessList.Players.IndexOfByPredicate([Selected](const auto& Row) { return Row.Token == Selected; });
+            // Empty group rows have no token and must never capture initial focus.
+            const int32 Index = Selected.IsValid() ? AccessList.Rows.IndexOfByPredicate(
+                [Selected](const auto& Row) { return Row.Token == Selected; }) : INDEX_NONE;
             if (Index == INDEX_NONE) EditingToken.Invalidate();
             if (!EditingToken.IsValid()) AccessIndex = FMath::Max(Index, 0);
             AccessWidget.Reset();
@@ -2597,10 +2612,10 @@ private:
             SelectedAccessBrush = FSlateRoundedBoxBrush(Theme->Style.FocusedBackground, 0.f, Theme->InspectorStatAccent, 2.f);
             const int32 Player = EditingPlayer();
             const bool bEditing = Player != INDEX_NONE;
-            FText Heading = NSLOCTEXT("Inventory", "AccessPlayers", "Connected players");
-            if (bEditing) Heading = FText::FromString(AccessList.Players[Player].Name);
+            FText Heading = NSLOCTEXT("Inventory", "AccessGroups", "Chest access");
+            if (bEditing) Heading = FText::FromString(AccessList.Rows[Player].Name);
             else if (AccessList.bSaving) Heading = NSLOCTEXT("Inventory", "SavingAccess", "Saving permissions…");
-            else if (AccessList.bFailed) Heading = NSLOCTEXT("Inventory", "AccessFailed", "Change failed. Select a player to retry.");
+            else if (AccessList.bFailed) Heading = NSLOCTEXT("Inventory", "AccessFailed", "Change failed. Select a row to retry.");
             auto Content = SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight()
                 [SNew(SBox).HeightOverride(SlotPickerHeadingHeight).VAlign(VAlign_Center)
@@ -2610,10 +2625,31 @@ private:
                     NSLOCTEXT("Inventory", "AccessEmpty", "No other players connected"), Theme->LabelFont)];
             for (int32 I = FirstAccessRow; I < FMath::Min(AccessCount(), FirstAccessRow + Visible); ++I)
             {
-                const auto& Levels = ResourceActions.PermissionLevels;
-                const FText Name = bEditing ? Levels[I] : FText::FromString(AccessList.Players[I].Name);
-                const FText Status = !bEditing ? Levels[AccessList.Players[I].Level]
-                    : I == AccessList.Players[Player].Level ? NSLOCTEXT("Inventory", "CurrentAccess", "Current") : FText::GetEmpty();
+                FText Name, Status;
+                if (bEditing)
+                {
+                    static const FText Choices[] = {
+                        NSLOCTEXT("Inventory", "ChestRead", "Read · View contents"),
+                        NSLOCTEXT("Inventory", "ChestWrite", "Write · Deposit items"),
+                        NSLOCTEXT("Inventory", "ApplyRights", "Apply"),
+                        NSLOCTEXT("Inventory", "InheritRights", "Use global permissions")
+                    };
+                    Name = Choices[I];
+                    if (I < 2) Status = (I == 0 ? bDraftRead : bDraftWrite)
+                        ? NSLOCTEXT("Inventory", "AccessOn", "On") : NSLOCTEXT("Inventory", "AccessOff", "Off");
+                    else if (I == 2 && bDraftRead && bDraftWrite)
+                        Status = NSLOCTEXT("Inventory", "BothRights", "Includes withdrawals");
+                }
+                else
+                {
+                    const auto& Row = AccessList.Rows[I];
+                    Name = FText::FromString(Row.Name);
+                    const FString Rights = Row.bRead ? (Row.bWrite ? TEXT("Read + write") : TEXT("Read only"))
+                        : (Row.bWrite ? TEXT("Write only") : TEXT("No access"));
+                    Status = Row.Token.IsValid()
+                        ? FText::FromString(Row.bInherited ? TEXT("Global · ") + Rights : Rights)
+                        : NSLOCTEXT("Inventory", "NoRecipients", "None available");
+                }
                 Content->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
                 [
                     SNew(SBox).HeightOverride(AccessHeight - 6)
