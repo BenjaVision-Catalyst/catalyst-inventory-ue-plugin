@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Presentation/CFMagritteBinding.h"
+#include "CIInventoryResourceActions.h"
 
 /** A cache owned by one verified Inventory session. The host supplies the authenticated request path. */
 class CATALYSTINVENTORY_API FCIInventoryReadCache : public TSharedFromThis<FCIInventoryReadCache>
@@ -18,6 +19,8 @@ public:
     TOptional<FCFMagritteBinding> Inspect(const FString& Item);
     std::shared_ptr<const magritte::Graph> FindItemGraph(const FString& Collection, const FString& Item) const;
     void AddResources(magritte::Graph& Graph, const std::string& ResourcesId) const;
+    void ReloadResources();
+    void ApplyResourceEdit(const FString& Source, int32 Remaining, TConstArrayView<FCIInventoryStackTransfer> Changes, bool bNotify);
     FSimpleMulticastDelegate& OnResourcesChanged() { return ResourcesChanged; }
 
 private:
@@ -47,5 +50,6 @@ private:
     TArray<FString> DetailOrder;
     TSet<FString> LoadingDetails;
     TMap<FString, double> DetailRetryAfter;
+    uint64 ResourceEpoch = 0;
     FSimpleMulticastDelegate ResourcesChanged;
 };

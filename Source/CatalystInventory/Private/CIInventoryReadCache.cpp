@@ -69,8 +69,9 @@ bool FCIInventoryReadCache::Load(const FString& Collection, bool bMore)
     }
     State.bLoading = true;
     if (!Fetch(CIInventoryProfile::InventoryPageOperation, {Collection, State.Next},
-        [this, Collection](TOptional<FCFMagritteBinding> Page, std::shared_ptr<const magritte::Graph> Graph)
+        [this, Collection, Epoch = ResourceEpoch](TOptional<FCFMagritteBinding> Page, std::shared_ptr<const magritte::Graph> Graph)
         {
+            if (Collection == TEXT("resources") && Epoch != ResourceEpoch) return;
             auto& Result = Collections.FindChecked(Collection);
             Result.bLoading = false;
             if (!Page)
@@ -80,6 +81,13 @@ bool FCIInventoryReadCache::Load(const FString& Collection, bool bMore)
                 return;
             }
             auto Rows = Page->Related("pageRows", MAX_int32);
+            if (Collection == TEXT("resources"))
+            {
+                // An acknowledged split can also turn up beyond the current page cursor.
+                TSet<FString> Loaded;
+                for (const auto& Row : Result.Rows) Loaded.Add(ReadString(Row, "itemIdentifier"));
+                Rows.RemoveAll([&](const auto& Row) { return Loaded.Contains(ReadString(Row, "itemIdentifier")); });
+            }
             Result.Rows.Append(Rows);
             Result.Pages.Add({MoveTemp(Rows), MoveTemp(Graph)});
             Result.bLoaded = true;
@@ -176,6 +184,67 @@ std::shared_ptr<const magritte::Graph> FCIInventoryReadCache::FindItemGraph(cons
         }
     }
     return {};
+}
+
+void FCIInventoryReadCache::ReloadResources()
+{
+    ++ResourceEpoch;
+    Collections.Remove(TEXT("resources"));
+    Load(TEXT("resources"));
+}
+
+void FCIInventoryReadCache::ApplyResourceEdit(const FString& Source, int32 Remaining,
+    TConstArrayView<FCIInventoryStackTransfer> Changes, bool bNotify)
+{
+    auto* Collection = Collections.Find(TEXT("resources"));
+    if (!Collection || Changes.IsEmpty()) return;
+    TMap<FString, int32> Counts;
+    Counts.Add(Source, Remaining);
+    for (const auto& Change : Changes)
+        Counts.Add(Change.Destination, Change.PreviousCount + Change.Moved);
+
+    // Keep the old bindings immutable until the transaction animation has landed.
+    Collection->Rows.Reset();
+    for (auto& Page : Collection->Pages)
+    {
+        if (Page.Rows.ContainsByPredicate([&](const auto& Row) {
+                return Counts.Contains(ReadString(Row, "itemIdentifier"));
+            }))
+        {
+            auto Graph = std::make_shared<magritte::Graph>(*Page.Graph);
+            TArray<std::string> Ids;
+            for (const auto& Row : Page.Rows)
+            {
+                const FString Key = ReadString(Row, "itemIdentifier");
+                const auto& Id = Row.ObjectId();
+                const auto* Count = Counts.Find(Key);
+                if (Count && *Count == 0)
+                {
+                    Graph->objects.erase(Id);
+                    continue;
+                }
+                Ids.Add(Id);
+                auto& Record = Graph->objects.at(Id);
+                if (Count) Record.values["count"] = magritte::Value(std::int64_t(*Count));
+                if (Source == Key && Changes[0].PreviousCount == 0)
+                {
+                    const std::string NewKey(TCHAR_TO_UTF8(*Changes[0].Destination));
+                    auto Split = Record;
+                    Split.id = Id.substr(0, Id.size() - FTCHARToUTF8(*Key).Length()) + NewKey;
+                    Split.values["itemIdentifier"] = magritte::Value(NewKey);
+                    Split.values["count"] = magritte::Value(std::int64_t(Changes[0].Moved));
+                    Ids.Add(Split.id);
+                    Graph->objects.insert_or_assign(Ids.Last(), MoveTemp(Split));
+                }
+            }
+            Page.Graph = Graph;
+            Page.Rows.Reset();
+            for (const auto& Id : Ids)
+                if (auto Row = FCFMagritteBinding::Find(Graph, Id)) Page.Rows.Add(*Row);
+        }
+        Collection->Rows.Append(Page.Rows);
+    }
+    if (bNotify) ResourcesChanged.Broadcast();
 }
 
 void FCIInventoryReadCache::AddResources(magritte::Graph& Graph, const std::string& ResourcesId) const
