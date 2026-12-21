@@ -383,6 +383,7 @@ public:
         SLATE_ATTRIBUTE(bool, SlotPickerAvailable)
         SLATE_ATTRIBUTE(bool, SlotChoiceAvailable)
         SLATE_ATTRIBUTE(bool, ResourceOpen)
+        SLATE_ATTRIBUTE(FText, ToggleLabel)
         SLATE_ATTRIBUTE(FText, TransferLabel)
         SLATE_ATTRIBUTE(bool, ResourceAvailable)
         SLATE_ATTRIBUTE(bool, ResourceCanSplit)
@@ -412,6 +413,7 @@ public:
         SlotPickerAvailable = Args._SlotPickerAvailable;
         SlotChoiceAvailable = Args._SlotChoiceAvailable;
         ResourceOpen = Args._ResourceOpen;
+        ToggleLabel = Args._ToggleLabel;
         TransferLabel = Args._TransferLabel;
         ResourceAvailable = Args._ResourceAvailable;
         ResourceCanSplit = Args._ResourceCanSplit;
@@ -439,6 +441,7 @@ public:
     bool IsOverConfirm(const FVector2D& Position) const { return ConfirmBounds.ContainsPoint(Position); }
     bool IsOverClose(const FVector2D& Position) const { return CloseBounds.ContainsPoint(Position); }
     bool IsOverResourceDrop(const FVector2D& Position) const { return ResourceDropBounds.ContainsPoint(Position); }
+    bool IsOverSourceToggle(const FVector2D& Position) const { return SourceToggleBounds.ContainsPoint(Position); }
     bool IsOverOptions(const FVector2D& Position) const { return OptionsBounds.ContainsPoint(Position); }
     bool IsOverHold(ESavedSetHold Action, const FVector2D& Position) const
     {
@@ -453,6 +456,7 @@ public:
         OverwriteBounds = FSlateRect(0, 0, 0, 0);
         DeleteBounds = FSlateRect(0, 0, 0, 0);
         ResourceDropBounds = FSlateRect(0, 0, 0, 0);
+        SourceToggleBounds = FSlateRect(0, 0, 0, 0);
         OptionsBounds = FSlateRect(0, 0, 0, 0);
         CloseBounds = FSlateRect(0, 0, 0, 0);
         const auto* CurrentMenu = Menu.Get();
@@ -509,16 +513,21 @@ public:
         }
         if (bResources)
         {
-            const bool bCanToggleRadials = RadialsAvailable.Get() && !bResourceSelected;
-            const double RadialsRight = Right;
-            if (TransferLabel.Get().IsEmpty())
+            const double SourceRight = Right;
+            if (!ToggleLabel.Get().IsEmpty())
             {
+                DrawPrompt(ToggleLabel.Get(), EKeys::Tab, EKeys::Gamepad_Special_Right);
+                SourceToggleBounds = FSlateRect(Right + ActionPromptGap, 0.0, SourceRight, 25.0);
+            }
+            else if (TransferLabel.Get().IsEmpty())
+            {
+                const bool bCanToggleRadials = RadialsAvailable.Get() && !bResourceSelected;
                 DrawPrompt(NSLOCTEXT("Inventory", "ResourceRadials", "Radials"), EKeys::F2,
                     EKeys::Gamepad_FaceButton_Left, bCanToggleRadials);
-            }
-            if (bCanToggleRadials)
-            {
-                OptionsBounds = FSlateRect(Right + ActionPromptGap, 0.0, RadialsRight, 25.0);
+                if (bCanToggleRadials)
+                {
+                    OptionsBounds = FSlateRect(Right + ActionPromptGap, 0.0, SourceRight, 25.0);
+                }
             }
             Right = Geometry.GetLocalSize().X;
             Y += 28.0;
@@ -603,6 +612,7 @@ private:
     TAttribute<bool> SlotPickerAvailable;
     TAttribute<bool> SlotChoiceAvailable;
     TAttribute<bool> ResourceOpen;
+    TAttribute<FText> ToggleLabel;
     TAttribute<FText> TransferLabel;
     TAttribute<bool> ResourceAvailable;
     TAttribute<bool> ResourceCanSplit;
@@ -624,6 +634,7 @@ private:
     mutable FSlateRect ConfirmBounds{0, 0, 0, 0};
     mutable FSlateRect OverwriteBounds{0, 0, 0, 0};
     mutable FSlateRect DeleteBounds{0, 0, 0, 0};
+    mutable FSlateRect SourceToggleBounds{0, 0, 0, 0};
     mutable FSlateRect OptionsBounds{0, 0, 0, 0};
     mutable FSlateRect CloseBounds{0, 0, 0, 0};
 };
@@ -684,24 +695,6 @@ public:
         SavedSetsTexture.Reset();
         if (InMenu)
         {
-            if (ResourceActions.ToggleSource)
-            {
-                const auto& Style = InMenu->GetMenuTheme();
-                const bool bKeyboard = InMenu->PreviousPrompt.ToString() == TEXT("Q");
-                const auto Platform = bKeyboard ? ECFControllerPlatform::Keyboard
-                    : InMenu->PreviousPrompt.ToString() == TEXT("L1") ? ECFControllerPlatform::PlayStation : ECFControllerPlatform::Xbox;
-                const FCFControllerButtonStyle ButtonStyle{
-                    Style.ActionLabelFont, Style.ActionGlyphFont, Style.Ink, Style.ShoulderFill, Style.ShoulderInk};
-                MenuWidget = SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().AutoWidth()[InMenu->TakeWidget()]
-                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(16, 0, 0, 0)
-                    [
-                        SNew(SCFControllerButton)
-                        .Platform(Platform).Style(ButtonStyle)
-                        .ControllerKey(EKeys::Gamepad_Special_Right).KeyboardKey(EKeys::Tab)
-                        .Label(ResourceActions.ToggleLabel)
-                    ];
-            }
             SAssignNew(FooterWidget, SCIInventoryActionFooter)
                 .Menu(InMenu)
                 .Section(ActionSection)
@@ -710,6 +703,7 @@ public:
                 .SlotPickerAvailable_Lambda([this] { return SlotPickerSource && HasSavedSets(ActionSection.Get()); })
                 .SlotChoiceAvailable_Lambda([this] { return SlotPicker && SlotPicker->Equip && SlotPicker->Choices.IsValidIndex(SlotChoice); })
                 .ResourceOpen_Lambda([this] { return ResourcePreviewTile.IsValid() && ResourceFrameHoldUntil == 0.0 && !IsResourceCommitted(); })
+                .ToggleLabel_Lambda([this] { return ResourceActions.ToggleSource ? ResourceActions.ToggleLabel : FText::GetEmpty(); })
                 .TransferLabel_Lambda([this] { return ResourceActions.TransferLabel; })
                 .ResourceAvailable_Lambda([this] { return ResourceActions.Read && GetSelectedTile() && !ResourceDropRequest.IsValid(); })
                 .ResourceCanSplit_Lambda([this] { return CanCommitResource(false); })
@@ -811,9 +805,7 @@ public:
     }
     void SetResourceActions(FCIInventoryResourceActions Actions)
     {
-        const bool bUpdateMenu = ResourceActions.ToggleSource || Actions.ToggleSource;
         ResourceActions = MoveTemp(Actions);
-        if (bUpdateMenu && Menu.IsValid()) SetMenu(Menu.Get());
     }
     bool HasResourceInteraction() const { return ResourceDropRequest.IsValid() || (ResourcePreviewTile.IsValid() && ResourceFrameHoldUntil == 0.0); }
 
@@ -1533,15 +1525,10 @@ public:
             const auto Layout = GetLayout(Geometry.GetLocalSize());
             const FVector2D PlanePoint = Layout.Left.Unproject(Geometry.AbsoluteToLocal(Event.GetScreenSpacePosition()));
             const FVector2D FooterPoint = (PlanePoint - Layout.FooterOrigin) / Layout.Scale;
-            if (ResourceActions.ToggleSource && Menu.IsValid() && Layout.MenuFit > 0.)
+            if (ResourceActions.ToggleSource && FooterWidget->IsOverSourceToggle(FooterPoint))
             {
-                const double X = (PlanePoint.X - Layout.MainOrigin.X) / Layout.MenuFit + FirstMenuItemX;
-                if (X >= Menu->TakeWidget()->GetDesiredSize().X && X <= MenuWidget->GetDesiredSize().X
-                    && PlanePoint.Y >= Layout.MenuInset && PlanePoint.Y <= Layout.MenuInset + Layout.MenuExtent.Y)
-                {
-                    ToggleResourceSource();
-                    return FReply::Handled();
-                }
+                ToggleResourceSource();
+                return FReply::Handled();
             }
             if (ResourceActions.Transfer && FooterWidget->IsOverOptions(FooterPoint))
             {
