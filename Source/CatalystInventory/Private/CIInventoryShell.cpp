@@ -65,6 +65,13 @@ const FName GearSection(TEXT("gear"));
 const FName ApparelSection(TEXT("apparel"));
 const FName PermissionsSection(TEXT("permissions"));
 const FName ResourcesSection(TEXT("resources"));
+const FName OutputsSection(TEXT("outputs"));
+const FName ControlSection(TEXT("control"));
+
+bool IsMachineList(FName Section)
+{
+    return Section == OutputsSection || Section == ControlSection;
+}
 
 struct FClassifiedSlot
 {
@@ -88,7 +95,7 @@ bool HasSavedSets(FName Section)
 
 bool HasCategories(FName Section)
 {
-    return Section == ResourcesSection || Section == PermissionsSection;
+    return Section == ResourcesSection || Section == PermissionsSection || IsMachineList(Section);
 }
 
 bool HasNavigableGrid(FName Section)
@@ -511,6 +518,13 @@ public:
         DrawPrompt(SlotPickerOpen.Get() || ResourceOpen.Get() ? NSLOCTEXT("Inventory", "SlotPickerBack", "Back")
             : NSLOCTEXT("Inventory", "CloseActionLabel", "Close"), EKeys::BackSpace, EKeys::Gamepad_FaceButton_Right);
         CloseBounds = FSlateRect(Right + ActionPromptGap, 0.0, Geometry.GetLocalSize().X, 25.0);
+        if (IsMachineList(CurrentSection))
+        {
+            const double Edge = Right;
+            DrawPrompt(TransferLabel.Get(), EKeys::Enter, EKeys::Gamepad_FaceButton_Bottom, ResourceCanTransfer.Get());
+            ConfirmBounds = FSlateRect(Right + ActionPromptGap, 0.0, Edge, 25.0);
+            return Layer + 2;
+        }
         if (CurrentSection == PermissionsSection)
         {
             const double CategoryRight = Right;
@@ -773,12 +787,16 @@ public:
                 .CanSelectAccess_Lambda([this] { return !AccessList.bSaving && SelectedPermission(); })
                 .BatchLabel_Lambda([this] { return ResourceActions.BatchLabel ? ResourceActions.BatchLabel() : FText::GetEmpty(); })
                 .ToggleLabel_Lambda([this] { return ResourceActions.ToggleSource ? ResourceActions.ToggleLabel : FText::GetEmpty(); })
-                .TransferLabel_Lambda([this] { return ResourceActions.TransferLabel; })
+                .TransferLabel_Lambda([this] {
+                    if (ActionSection.Get() == ControlSection) return NSLOCTEXT("Inventory", "Prioritize", "Move to front");
+                    if (ActionSection.Get() != OutputsSection) return ResourceActions.TransferLabel;
+                    return RunChoice == INDEX_NONE ? NSLOCTEXT("Inventory", "Levels", "Choose level") : ResourceActions.OrderLabel;
+                })
                 .ResourceAvailable_Lambda([this] { return ResourceActions.Read && GetSelectedTile() && !ResourceDropRequest.IsValid(); })
                 .ResourceCanSplit_Lambda([this] { return CanCommitResource(false); })
                 .ResourceCanJoin_Lambda([this] { return CanCommitResource(true); })
                 .ResourceCanEdit_Lambda([this] { return !!ResourceActions.Commit; })
-                .ResourceCanTransfer_Lambda([this] { return GetResourceDropTarget(true).IsSet(); })
+                .ResourceCanTransfer_Lambda([this] { return IsMachineList(ActionSection.Get()) ? CanOrder() : GetResourceDropTarget(true).IsSet(); })
                 .ResourceCanDrop_Lambda([this] { return GetResourceDropTarget().IsSet(); })
                 .ResourceDropIndicator_Lambda([this] { return ResourceDropHold.GetIndicator(ResourceDropClock); })
                 .RadialsAvailable_Lambda([this] { return ResourceActions.UpdateRadials && ResourceActions.SetRadialsOpen; })
@@ -1247,6 +1265,22 @@ public:
         const bool bConfirmSlot = Key == EKeys::Enter || Key == EKeys::Gamepad_FaceButton_Bottom;
         const bool bBackSlot = Key == EKeys::BackSpace || Key == EKeys::Escape || Key == EKeys::Gamepad_FaceButton_Right;
         const bool bRadials = Key == EKeys::F2 || Key == EKeys::Gamepad_FaceButton_Left;
+        if (IsMachineList(ActionSection.Get()))
+        {
+            if (bConfirmSlot)
+            {
+                if (!Event.IsRepeat()) ConfirmOrder();
+                return FReply::Handled();
+            }
+            if (RunChoice != INDEX_NONE)
+            {
+                if (bBackSlot) ChooseRun(INDEX_NONE);
+                else if (!Event.IsRepeat()) MoveNavigation(NavigationDirection(Key));
+                return FReply::Handled();
+            }
+            if (Key == EKeys::Gamepad_Special_Right || Key == EKeys::Tab || Key == EKeys::Gamepad_FaceButton_Top
+                || Key == EKeys::T || bRadials || Key == EKeys::C) return FReply::Handled();
+        }
         if (ActionSection.Get() == PermissionsSection)
         {
             const bool bClear = Key == EKeys::F2 || Key == EKeys::Gamepad_RightThumbstick;
@@ -1617,6 +1651,11 @@ public:
             const auto Layout = GetLayout(Geometry.GetLocalSize());
             const FVector2D PlanePoint = Layout.Left.Unproject(Geometry.AbsoluteToLocal(Event.GetScreenSpacePosition()));
             const FVector2D FooterPoint = (PlanePoint - Layout.FooterOrigin) / Layout.Scale;
+            if (IsMachineList(ActionSection.Get()) && FooterWidget->IsOverConfirm(FooterPoint))
+            {
+                ConfirmOrder();
+                return FReply::Handled();
+            }
             if (ActionSection.Get() == PermissionsSection &&
                 (FooterWidget->IsOverConfirm(FooterPoint) || FooterWidget->IsOverOptions(FooterPoint)))
             {
@@ -1797,7 +1836,9 @@ public:
                             const auto Widget = Tile ? Tile->GetCachedWidget() : nullptr;
                             if (Widget && TileBounds(*Widget, *GridWidget, Layout.Scale).IsInside(PlanePoint - Bounds.Min))
                             {
+                                if (RunChoice != INDEX_NONE && GridFocus != FIntPoint(X, Y)) ChooseRun(INDEX_NONE);
                                 GridFocus = {X, Y};
+                                if (IsMachineList(ActionSection.Get())) ConfirmOrder();
                                 if (ActionSection.Get() == PermissionsSection) CyclePermission(false);
                                 return FReply::Handled().SetUserFocus(SharedThis(this), EFocusCause::Mouse);
                             }
@@ -2192,6 +2233,7 @@ private:
 
     bool UpdateNavigationTrigger()
     {
+        if (IsMachineList(ActionSection.Get())) return true;
         const bool bToggle = NavigationInput.UpdateTrigger();
         const FName Section = ActionSection.Get();
         const bool bHandled = HasNavigableGrid(Section);
@@ -2456,35 +2498,8 @@ private:
             {
                 Row = NewObject<UCIWeaponToolRow>();
             }
-            auto* RowTheme = CastChecked<UCIInventoryTileTheme>(
-                &Row->GetTileTheme())->CreateProjectedSurfaceTheme(Row);
-            RowTheme->Style.FocusedBackground = Theme->Style.FocusedBackground;
-            RowTheme->TierColors = Theme->TierColors;
-            RowTheme->TierStyle = Theme->TierStyle;
-            if (Row->IsA<UCIApparelRow>())
-            {
-                RowTheme->Style = Theme->Style;
-                RowTheme->Style.BackdropBlur = 0.f;
-                RowTheme->TextTint = Theme->TextTint;
-            }
-            Row->Theme = RowTheme;
-            auto* EquipmentRowTheme = CastChecked<UCIEquipmentRowTheme>(RowTheme);
-            if (const auto* Palette = Cast<UCIEquipmentTileTheme>(Theme))
-            {
-                EquipmentRowTheme->Offensive = Palette->Offensive;
-                EquipmentRowTheme->Defensive = Palette->Defensive;
-                EquipmentRowTheme->Utility = Palette->Utility;
-            }
-            if (!Row->IsA<UCIApparelRow>())
-            {
-                EquipmentRowTheme->ThumbnailWidth = 144.f;
-                EquipmentRowTheme->ContentInset = 8.f;
-                EquipmentRowTheme->ThumbnailInset.Left = 10.f;
-                EquipmentRowTheme->ThumbnailInset.Right = 10.f;
-                EquipmentRowTheme->IconWidth = 118.f;
-                EquipmentRowTheme->SlotIconFont.Size = 48.f;
-            }
-            if (auto* WeaponTheme = Cast<UCIWeaponToolRowTheme>(RowTheme))
+            auto* EquipmentRowTheme = UCIEquipmentRowTheme::Project(*Row, *Theme);
+            if (auto* WeaponTheme = Cast<UCIWeaponToolRowTheme>(EquipmentRowTheme))
             {
                 const bool bWeapon = Kind == TEXT("weapon");
                 WeaponTheme->StatWidth = bWeapon ? 72.f : 66.f;
@@ -2492,7 +2507,7 @@ private:
                 WeaponTheme->DetailsFillWeight = bWeapon ? 3.5f : EquipmentRowTheme->DetailsFillWeight;
                 WeaponTheme->TalentAreaWidth = 36.f;
             }
-            if (auto* GearTheme = Cast<UCIGearRowTheme>(RowTheme))
+            if (auto* GearTheme = Cast<UCIGearRowTheme>(EquipmentRowTheme))
             {
                 GearTheme->PrimaryMarkerSize = 30.f;
                 GearTheme->BrandWidth = 72.f;
@@ -2697,8 +2712,50 @@ private:
         return Content;
     }
 
+    int32 RunChoice = INDEX_NONE;
+    TArray<FCIInventoryRunLevel> DisplayedLevels;
+
+    TArray<FCIInventoryRunLevel> CurrentLevels() const
+    {
+        const auto* Tile = GetSelectedTile();
+        if (!Tile || ActionSection.Get() != OutputsSection || !ResourceActions.RunLevels) return {};
+        return ResourceActions.RunLevels(ResourceItemId(*Tile));
+    }
+
+    bool CanOrder() const
+    {
+        const auto* Tile = GetSelectedTile();
+        if (!Tile || !ResourceActions.SubmitOrder) return false;
+        if (ActionSection.Get() == ControlSection) return ResourceItemId(*Tile).StartsWith(TEXT("first:"));
+        const auto Levels = CurrentLevels();
+        return RunChoice == INDEX_NONE ? Levels.Num() == 3 : Levels.IsValidIndex(RunChoice) && Levels[RunChoice].bAvailable;
+    }
+
+    void ChooseRun(int32 Choice)
+    {
+        RunChoice = Choice;
+        InspectorTile.Reset();
+        if (auto* Tile = GetSelectedTile())
+        {
+            static const TCHAR* Choices[] = {TEXT("[Single]   Bulk   Mass"), TEXT("Single   [Bulk]   Mass"), TEXT("Single   Bulk   [Mass]")};
+            Tile->SetStatusRowText(Tile->GetItemLabel(), Choice == INDEX_NONE ? FText::GetEmpty() : FText::FromString(Choices[Choice]));
+        }
+    }
+
+    void ConfirmOrder()
+    {
+        if (!CanOrder()) return;
+        if (ActionSection.Get() == OutputsSection && RunChoice == INDEX_NONE) ChooseRun(0);
+        else ResourceActions.SubmitOrder(ResourceItemId(*GetSelectedTile()), RunChoice);
+    }
+
     void MoveNavigation(FIntPoint Direction)
     {
+        if (RunChoice != INDEX_NONE && Direction != FIntPoint::ZeroValue)
+        {
+            ChooseRun(FMath::Clamp(RunChoice + (Direction.X ? Direction.X : Direction.Y), 0, 2));
+            return;
+        }
         if (Direction == FIntPoint::ZeroValue)
         {
             return;
@@ -3712,7 +3769,13 @@ private:
                         Cached->Tile = Tile;
                     }
                     const auto ContentPixels = TileSize * PaintScale;
-                    const uint32 Revision = Tile->GetItemPresentationRevision();
+                    const auto Levels = CurrentLevels();
+        if (Levels != DisplayedLevels)
+        {
+            DisplayedLevels = Levels;
+            InspectorTile.Reset();
+        }
+        const uint32 Revision = Tile->GetItemPresentationRevision();
                     const float Opacity = Widget->GetRenderOpacity();
                     if (!Cached->Texture.IsValid() || Cached->Widget.Pin() != Widget || Cached->Theme != Tile->Theme.Get()
                         || Cached->ContentPixels != ContentPixels || Cached->PaintScale != PaintScale
@@ -4678,6 +4741,12 @@ private:
             InspectorClassifiedActivation = Activation;
             bInspectorScrollDirty = true;
         }
+        const auto Levels = CurrentLevels();
+        if (Levels != DisplayedLevels)
+        {
+            DisplayedLevels = Levels;
+            InspectorTile.Reset();
+        }
         const uint32 Revision = Tile->GetItemPresentationRevision();
         const bool bDetailsChanged = InspectorDetails.IsSet() != Details.IsSet()
             || (Details && InspectorDetails && &InspectorDetails->Describe() != &Details->Describe());
@@ -4752,6 +4821,17 @@ private:
                         }
                     }
                 }
+            }
+            for (int32 I = 0; I < Levels.Num(); ++I)
+            {
+                const bool bSelected = I == RunChoice;
+                Content->AddSlot().AutoHeight().Padding(0, 8, 0, 0)
+                [
+                    SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+                    .BorderBackgroundColor(bSelected ? Theme->Style.FocusedBackground : FLinearColor::Transparent)
+                    .Padding(Theme->Spacing)
+                    [InspectorText(FText::FromString(Levels[I].Summary), Theme->LabelFont, true)]
+                ];
             }
             InspectorWidget = SNew(SBorder).BorderImage(&InspectorBrush)
                 .Padding(FMargin(Theme->InspectorPadding)).Clipping(EWidgetClipping::ClipToBounds)

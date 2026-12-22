@@ -6,6 +6,7 @@
 #include "Engine/LocalPlayer.h"
 #include "Blueprint/WidgetTree.h"
 #include "CIEquipmentTile.h"
+#include "CIEquipmentRow.h"
 #include "CIInventoryTile.h"
 #include "CIInventoryShell.h"
 #include "CIInventoryRowData.h"
@@ -299,12 +300,13 @@ private:
     {
         const bool bResources = Kind == "resources" || Kind == "permissions";
         const bool bApparel = Kind == "apparel";
-        const int32 Columns = (bResources ? 4 : 6) * (bHalfSize ? 2 : 1);
-        const int32 Span = bResources ? 1 : (bApparel ? 2 : 3);
+        const bool bMachine = Kind == "outputs" || Kind == "control";
+        const int32 Columns = bMachine ? 1 : (bResources ? 4 : 6) * (bHalfSize ? 2 : 1);
+        const int32 Span = bMachine || bResources ? 1 : (bApparel ? 2 : 3);
         const UCIInventoryTileTheme* GridTheme = Theme ? Theme : GetDefault<UCIInventoryTileTheme>();
         auto* Grid = NewObject<UCFSpanGrid>(&Context.Owner);
         auto* SurfaceTheme = bProjected ? GridTheme->CreateProjectedSurfaceTheme(Grid) : Theme;
-        const float TileHeight = bResources ? GridTheme->ResourceTileHeight : GridTheme->EquipmentTileHeight;
+        const float TileHeight = bMachine ? GetDefault<UCIEquipmentRowTheme>()->RowHeight : bResources ? GridTheme->ResourceTileHeight : GridTheme->EquipmentTileHeight;
         Grid->SetScrollBarVisibility(ESlateVisibility::Collapsed);
         if (bResources)
         {
@@ -313,7 +315,7 @@ private:
             ScrollStyle.SetTopShadowBrush(NoBrush).SetBottomShadowBrush(NoBrush);
             Grid->SetWidgetStyle(ScrollStyle);
         }
-        Grid->SetFillPanelHeight(!bResources);
+        Grid->SetFillPanelHeight(!bResources && !bMachine);
         Grid->Configure(Columns, TileHeight * (bHalfSize ? .5f : 1.f), GridTheme->TileGap,
             GridTheme->RowGap, GridTheme->GroupGap,
             GridTheme->GroupLabelHeight, GridTheme->GroupLabelPadding, GridTheme->GroupLabelFont,
@@ -337,8 +339,16 @@ private:
                 }
                 else
                 {
-                    Tile = bApparel ? NewObject<UCIInventoryTile>(Grid) : NewObject<UCIEquipmentTile>(Grid);
-                    Tile->Theme = SurfaceTheme;
+                    if (bMachine)
+                    {
+                        Tile = NewObject<UCIMachineRow>(Grid);
+                        UCIEquipmentRowTheme::Project(*Tile, *GridTheme);
+                    }
+                    else
+                    {
+                        Tile = bApparel ? NewObject<UCIInventoryTile>(Grid) : NewObject<UCIEquipmentTile>(Grid);
+                        Tile->Theme = SurfaceTheme;
+                    }
                     Tile->BindItem(Item);
                     Tile->Icon = Icons.FindRef(Tile->GetArtDefinitionIdentifier()).Get();
                 }

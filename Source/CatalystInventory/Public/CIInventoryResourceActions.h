@@ -2,6 +2,13 @@
 
 #include "CoreMinimal.h"
 
+struct FCIInventoryRunLevel
+{
+    FString Summary;
+    bool bAvailable = false;
+    bool operator==(const FCIInventoryRunLevel&) const = default;
+};
+
 struct FCIInventoryStackState
 {
     int32 Count = 0;
@@ -80,6 +87,9 @@ struct FCIInventoryResourceActions
     TFunction<void(FGuid, ECIInventoryPermission)> SetPermission;
     // When set, only Resources is selectable. The original inventory remains intact.
     TFunction<bool(FName)> ResourceFilter;
+    TFunction<TArray<FCIInventoryRunLevel>(const FString&)> RunLevels;
+    TFunction<void(const FString&, int32)> SubmitOrder;
+    FText OrderLabel;
     FText ToggleLabel;
     TFunction<FText()> BatchLabel;
     TFunction<void()> CycleBatch;

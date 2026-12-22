@@ -11,6 +11,7 @@ class CATALYSTINVENTORY_API UCIEquipmentRowTheme : public UCIEquipmentTileTheme
 
 public:
     UCIEquipmentRowTheme();
+    static UCIEquipmentRowTheme* Project(UCIInventoryTile& Row, const UCIInventoryTileTheme& Inventory);
 
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment Row")
     float ThumbnailWidth = 224.f;
@@ -92,4 +93,13 @@ private:
     TArray<FString> MaximumAttributes, Talents;
     TOptional<int64> RequiredLevel;
     bool bProficient = false;
+};
+
+/** Product and order rows share the equipment list surface, without combat attributes. */
+UCLASS()
+class CATALYSTINVENTORY_API UCIMachineRow : public UCIEquipmentRow
+{
+    GENERATED_BODY()
+protected:
+    virtual TSharedRef<SWidget> BuildInventoryContent() override;
 };

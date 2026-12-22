@@ -1,4 +1,5 @@
 #include "CIEquipmentRow.h"
+#include "CIApparelRow.h"
 #include "CIInventoryRowData.h"
 
 #include "Engine/Texture.h"
@@ -284,6 +285,55 @@ TSharedRef<SWidget> UCIEquipmentRow::BuildRow(const TSharedRef<SWidget>& Thumbna
             ]
         ]
     ];
+}
+
+UCIEquipmentRowTheme* UCIEquipmentRowTheme::Project(UCIInventoryTile& Row, const UCIInventoryTileTheme& Inventory)
+{
+    auto* Result = CastChecked<UCIEquipmentRowTheme>(
+        CastChecked<UCIInventoryTileTheme>(&Row.GetTileTheme())->CreateProjectedSurfaceTheme(&Row));
+    Result->Style.FocusedBackground = Inventory.Style.FocusedBackground;
+    Result->TierColors = Inventory.TierColors;
+    Result->TierStyle = Inventory.TierStyle;
+    if (Row.IsA<UCIApparelRow>())
+    {
+        Result->Style = Inventory.Style;
+        Result->Style.BackdropBlur = 0.f;
+        Result->TextTint = Inventory.TextTint;
+    }
+    else
+    {
+        Result->ThumbnailWidth = 144.f;
+        Result->ContentInset = 8.f;
+        Result->ThumbnailInset.Left = 10.f;
+        Result->ThumbnailInset.Right = 10.f;
+        Result->IconWidth = 118.f;
+        Result->SlotIconFont.Size = 48.f;
+    }
+    if (const auto* Palette = Cast<UCIEquipmentTileTheme>(&Inventory))
+    {
+        Result->Offensive = Palette->Offensive;
+        Result->Defensive = Palette->Defensive;
+        Result->Utility = Palette->Utility;
+    }
+    Row.Theme = Result;
+    return Result;
+}
+
+TSharedRef<SWidget> UCIMachineRow::BuildInventoryContent()
+{
+    const auto& Style = GetRowTheme();
+    const auto& Item = GetInspectorItem();
+    const FText Operation = Item ? CIInventoryRowData::Read(*Item, "operation") : FText::GetEmpty();
+    const FText DefaultStatus = Item ? CIInventoryRowData::Read(*Item, "status") : FText::GetEmpty();
+    return BuildRow(
+        SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)
+        [SNew(STextBlock).Text(Operation).Font(Style.CountFont).ColorAndOpacity(Style.TextTint)],
+        SNew(STextBlock).Text(GetItemLabel()).Font(Style.LabelFont).ColorAndOpacity(Style.TextTint)
+            .OverflowPolicy(ETextOverflowPolicy::Ellipsis),
+        SNew(STextBlock).Text_Lambda([this, DefaultStatus] {
+            return GetStatusText().IsEmpty() ? DefaultStatus : GetStatusText();
+        }).Font(Style.LabelFont).ColorAndOpacity(Style.TextTint),
+        SNullWidget::NullWidget);
 }
 
 #undef LOCTEXT_NAMESPACE
