@@ -87,6 +87,7 @@ struct FCIInventoryResourceActions
     TFunction<void(FGuid, ECIInventoryPermission)> SetPermission;
     // When set, only Resources is selectable. The original inventory remains intact.
     TFunction<bool(FName)> ResourceFilter;
+    TFunction<FString(const FString&)> RecipeProgress;
     TFunction<TArray<FCIInventoryRunLevel>(const FString&)> RunLevels;
     TFunction<void(const FString&, int32)> SubmitOrder;
     FText OrderLabel;

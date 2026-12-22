@@ -2714,6 +2714,7 @@ private:
 
     int32 RunChoice = INDEX_NONE;
     TArray<FCIInventoryRunLevel> DisplayedLevels;
+    FString DisplayedProgress;
 
     TArray<FCIInventoryRunLevel> CurrentLevels() const
     {
@@ -3770,8 +3771,11 @@ private:
                     }
                     const auto ContentPixels = TileSize * PaintScale;
                     const auto Levels = CurrentLevels();
-        if (Levels != DisplayedLevels)
+        const auto Progress = !Levels.IsEmpty() && ResourceActions.RecipeProgress
+            ? ResourceActions.RecipeProgress(ResourceItemId(*Tile)) : FString();
+        if (Levels != DisplayedLevels || Progress != DisplayedProgress)
         {
+            DisplayedProgress = Progress;
             DisplayedLevels = Levels;
             InspectorTile.Reset();
         }
@@ -4742,8 +4746,11 @@ private:
             bInspectorScrollDirty = true;
         }
         const auto Levels = CurrentLevels();
-        if (Levels != DisplayedLevels)
+        const auto Progress = !Levels.IsEmpty() && ResourceActions.RecipeProgress
+            ? ResourceActions.RecipeProgress(ResourceItemId(*Tile)) : FString();
+        if (Levels != DisplayedLevels || Progress != DisplayedProgress)
         {
+            DisplayedProgress = Progress;
             DisplayedLevels = Levels;
             InspectorTile.Reset();
         }
@@ -4822,6 +4829,9 @@ private:
                     }
                 }
             }
+            if (!Progress.IsEmpty())
+                Content->AddSlot().AutoHeight().Padding(Theme->Spacing)
+                    [InspectorText(FText::FromString(Progress), Theme->GroupLabelFont, true)];
             for (int32 I = 0; I < Levels.Num(); ++I)
             {
                 const bool bSelected = I == RunChoice;
