@@ -81,6 +81,8 @@ struct FCIInventoryResourceActions
     // When set, only Resources is selectable. The original inventory remains intact.
     TFunction<bool(FName)> ResourceFilter;
     FText ToggleLabel;
+    TFunction<FText()> BatchLabel;
+    TFunction<void()> CycleBatch;
     FText TransferLabel;
 };
 

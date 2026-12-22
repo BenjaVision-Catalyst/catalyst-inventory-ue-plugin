@@ -92,6 +92,7 @@ public:
     TOptional<FCFMagritteBinding> GetLoadedInspectorForTest() const;
     FIntPoint GetFocusedGridCellForTest() const;
     const class UCIInventoryTile* GetFocusedTileForTest() const;
+    FText GetBatchLabelForTest() const { return ResourceActions.BatchLabel ? ResourceActions.BatchLabel() : FText::GetEmpty(); }
     FText GetInspectorLabelForTest() const;
     TSharedPtr<SWidget> GetInspectorWidgetForTest() const;
     TSharedPtr<SWidget> GetSlotPickerWidgetForTest() const;

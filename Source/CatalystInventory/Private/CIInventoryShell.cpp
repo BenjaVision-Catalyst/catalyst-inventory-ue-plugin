@@ -392,6 +392,7 @@ public:
         SLATE_ATTRIBUTE(bool, CanResetAccess)
         SLATE_ATTRIBUTE(bool, CanSelectAccess)
         SLATE_ATTRIBUTE(FText, ToggleLabel)
+        SLATE_ATTRIBUTE(FText, BatchLabel)
         SLATE_ATTRIBUTE(FText, TransferLabel)
         SLATE_ATTRIBUTE(bool, ResourceAvailable)
         SLATE_ATTRIBUTE(bool, ResourceCanSplit)
@@ -425,6 +426,7 @@ public:
         CanResetAccess = Args._CanResetAccess;
         CanSelectAccess = Args._CanSelectAccess;
         ToggleLabel = Args._ToggleLabel;
+        BatchLabel = Args._BatchLabel;
         TransferLabel = Args._TransferLabel;
         ResourceAvailable = Args._ResourceAvailable;
         ResourceCanSplit = Args._ResourceCanSplit;
@@ -455,6 +457,7 @@ public:
     bool IsOverResourceDrop(const FVector2D& Position) const { return ResourceDropBounds.ContainsPoint(Position); }
     bool IsOverTransfer(const FVector2D& Position) const { return TransferBounds.ContainsPoint(Position); }
     bool IsOverSourceToggle(const FVector2D& Position) const { return SourceToggleBounds.ContainsPoint(Position); }
+    bool IsOverBatch(const FVector2D& Position) const { return BatchBounds.ContainsPoint(Position); }
     bool IsOverOptions(const FVector2D& Position) const { return OptionsBounds.ContainsPoint(Position); }
     bool IsOverHold(ESavedSetHold Action, const FVector2D& Position) const
     {
@@ -471,6 +474,7 @@ public:
         ResourceDropBounds = FSlateRect(0, 0, 0, 0);
         TransferBounds = FSlateRect(0, 0, 0, 0);
         SourceToggleBounds = FSlateRect(0, 0, 0, 0);
+        BatchBounds = FSlateRect(0, 0, 0, 0);
         OptionsBounds = FSlateRect(0, 0, 0, 0);
         CloseBounds = FSlateRect(0, 0, 0, 0);
         const auto* CurrentMenu = Menu.Get();
@@ -565,6 +569,12 @@ public:
             {
                 DrawPrompt(ToggleLabel.Get(), EKeys::Tab, EKeys::Gamepad_Special_Right);
                 SourceToggleBounds = FSlateRect(Right + ActionPromptGap, 0.0, SourceRight, 25.0);
+            }
+            if (!BatchLabel.Get().IsEmpty() && !RadialsOpen.Get())
+            {
+                const double BatchRight = Right;
+                DrawPrompt(BatchLabel.Get(), EKeys::B, EKeys::Gamepad_LeftThumbstick, !bResourceSelected);
+                BatchBounds = FSlateRect(Right + ActionPromptGap, 0.0, BatchRight, 25.0);
             }
             if (TransferLabel.Get().IsEmpty() || RadialsAvailable.Get())
             {
@@ -662,6 +672,7 @@ private:
     TAttribute<bool> ResourceOpen;
     TAttribute<bool> CanResetAccess, CanSelectAccess;
     TAttribute<FText> ToggleLabel;
+    TAttribute<FText> BatchLabel;
     TAttribute<FText> TransferLabel;
     TAttribute<bool> ResourceAvailable;
     TAttribute<bool> ResourceCanSplit;
@@ -686,6 +697,7 @@ private:
     mutable FSlateRect DeleteBounds{0, 0, 0, 0};
     mutable FSlateRect TransferBounds{0, 0, 0, 0};
     mutable FSlateRect SourceToggleBounds{0, 0, 0, 0};
+    mutable FSlateRect BatchBounds{0, 0, 0, 0};
     mutable FSlateRect OptionsBounds{0, 0, 0, 0};
     mutable FSlateRect CloseBounds{0, 0, 0, 0};
 };
@@ -759,6 +771,7 @@ public:
                     return Row && Row->Mode != ECIInventoryPermission::None && !AccessList.bSaving && !bSavedSetsOpen;
                 })
                 .CanSelectAccess_Lambda([this] { return !AccessList.bSaving && SelectedPermission(); })
+                .BatchLabel_Lambda([this] { return ResourceActions.BatchLabel ? ResourceActions.BatchLabel() : FText::GetEmpty(); })
                 .ToggleLabel_Lambda([this] { return ResourceActions.ToggleSource ? ResourceActions.ToggleLabel : FText::GetEmpty(); })
                 .TransferLabel_Lambda([this] { return ResourceActions.TransferLabel; })
                 .ResourceAvailable_Lambda([this] { return ResourceActions.Read && GetSelectedTile() && !ResourceDropRequest.IsValid(); })
@@ -1265,6 +1278,11 @@ public:
                 return FReply::Handled();
             }
         }
+        if (ResourceActions.CycleBatch && (Key == EKeys::Gamepad_LeftThumbstick || Key == EKeys::B))
+        {
+            if (!Event.IsRepeat()) CycleResourceBatch();
+            return FReply::Handled();
+        }
         if (!bSavedSetsOpen && ResourceActions.ToggleSource && (Key == EKeys::Gamepad_Special_Right || Key == EKeys::Tab))
         {
             if (!Event.IsRepeat()) ToggleResourceSource();
@@ -1604,6 +1622,11 @@ public:
             {
                 if (bSavedSetsOpen) SetSavedSetsState(false, SavedSetIndex);
                 else CyclePermission(FooterWidget->IsOverOptions(FooterPoint));
+                return FReply::Handled();
+            }
+            if (ResourceActions.CycleBatch && FooterWidget->IsOverBatch(FooterPoint))
+            {
+                CycleResourceBatch();
                 return FReply::Handled();
             }
             if (ResourceActions.ToggleSource && FooterWidget->IsOverSourceToggle(FooterPoint))
@@ -2859,6 +2882,13 @@ private:
             return {};
         }
         return FResourceDropTarget{Stack, State->Count, Quantity};
+    }
+
+    void CycleResourceBatch()
+    {
+        if (!bSavedSetsOpen && !bResourceRadialsOpen && !ResourcePreviewTile.IsValid()
+            && !ResourceDropRequest.IsValid() && !ResourceRequest.IsValid() && !ResourceResult)
+            ResourceActions.CycleBatch();
     }
 
     void ToggleResourceSource()
